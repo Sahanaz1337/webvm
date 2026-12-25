@@ -6,6 +6,33 @@ const generate = require('@babel/generator').default;
 const t = require('@babel/types');
 
 const OPS = require('../runtime/sah-runtime.js').OPS;
+const blake3 = require('../crypto/blake3.js');
+
+function blake3Mask(plain, meta) {
+  const keyMaterial = JSON.stringify(meta.consts) + '|' + (meta.params || []).join(',') + '|' + (meta.name || '');
+  const key32 = blake3.hashBytes(keyMaterial);
+  const stream = blake3.xofBytes('webvm-bc|' + (meta.name || '') + '|' + (meta.params || []).join(','), plain.length * 4, key32);
+  const out = new Array(plain.length);
+  for (let i = 0; i < plain.length; i++) {
+    const w = (stream[i * 4] | (stream[i * 4 + 1] << 8) | (stream[i * 4 + 2] << 16) | (stream[i * 4 + 3] << 24)) | 0;
+    out[i] = (plain[i] ^ w) | 0;
+  }
+  return out;
+}
+
+function shufflePerm(n, decoys = 16) {
+  const arr = [];
+  for (let i = 0; i < n; i++) arr.push(i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  }
+  // local -> semantic table; extra tail slots are decoy entries never referenced
+  const inv = new Array(n + decoys);
+  for (let i = 0; i < n; i++) inv[arr[i]] = i;
+  for (let i = n; i < n + decoys; i++) inv[i] = Math.floor(Math.random() * n);
+  return { toLocal: arr, perm: inv };
+}
 
 class Unsupported extends Error {}
 
@@ -19,25 +46,17 @@ const BIN = {
   in: OPS.IN, instanceof: OPS.INSTANCEOF
 };
 
-function mask(code, key) {
-  let x = (key | 0) || 1;
-  const out = new Array(code.length);
-  for (let i = 0; i < code.length; i++) {
-    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
-    out[i] = (code[i] ^ x) | 0;
-  }
-  return out;
-}
-
 class Emitter {
   constructor(fnPath, node, id) {
     this.fnPath = fnPath;
     this.node = node;
     this.id = id;
-    this.selfName = (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id ? node.id.name : null;
+    this.selfName = ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id) ? node.id.name : null;
     this.code = [];
     this.consts = [];
     this.constMap = new Map();
+    this.opPositions = new Set();
+    this.breakables = [];
     this.handlers = [];
     this.loops = [];
     this.slots = new Map();
@@ -53,13 +72,13 @@ class Emitter {
     return idx;
   }
 
-  emit(...words) {
-    const at = this.code.length;
-    for (const w of words) this.code.push(w);
-    return at;
+  op(opcode, ...operands) {
+    this.opPositions.add(this.code.length);
+    for (const w of [opcode, ...operands]) this.code.push(w);
+    return this.code.length - operands.length - 1;
   }
 
-  emitJump(op) { this.code.push(op); const idx = this.code.length; this.code.push(-1); return idx; }
+  emitJump(op) { this.opPositions.add(this.code.length); this.code.push(op); const idx = this.code.length; this.code.push(-1); return idx; }
   patch(idx, target) { this.code[idx] = target; }
   here() { return this.code.length; }
 
@@ -76,6 +95,12 @@ class Emitter {
   prepare() {
     const node = this.node;
     if (node.generator) fail('generator');
+    if (node.type === 'ArrowFunctionExpression') {
+      // arrow has no own 'arguments' binding from outer scope in non-strict wrappers; disallow references to outer arguments
+      const self = this;
+      this.fnPath.traverse({ Identifier(p) { if (p.node.name === 'arguments' && p.isReferencedIdentifier()) fail('arrow arguments'); } });
+      void self;
+    }
     for (const p of node.params) {
       if (p.type !== 'Identifier') fail('param pattern');
       this.declare(p.name, 'param');
@@ -113,9 +138,13 @@ class Emitter {
   compile() {
     this.prepare();
     const body = this.node.body;
-    if (body.type !== 'BlockStatement') fail('non-block body');
-    for (const st of body.body) this.stmt(st);
-    this.emit(OPS.PUSH_UNDEF, OPS.RET);
+    if (body.type === 'BlockStatement') {
+      for (const st of body.body) this.stmt(st);
+    } else {
+      this.expr(body); this.op(OPS.RET);
+      return this;
+    }
+    this.op(OPS.PUSH_UNDEF); this.op(OPS.RET);
     return this;
   }
 
@@ -124,7 +153,7 @@ class Emitter {
     switch (node.type) {
       case 'ExpressionStatement': {
         this.expr(node.expression);
-        this.emit(OPS.POP);
+        this.op(OPS.POP);
         break;
       }
       case 'VariableDeclaration': {
@@ -133,16 +162,16 @@ class Emitter {
           const slot = this.slots.get(d.id.name);
           if (d.init) {
             this.expr(d.init);
-            this.emit(OPS.STORE_LOCAL, slot);
+            this.op(OPS.STORE_LOCAL, slot);
           } else if (node.kind !== 'var') {
-            this.emit(OPS.PUSH_UNDEF, OPS.STORE_LOCAL, slot);
+            this.op(OPS.PUSH_UNDEF); this.op(OPS.STORE_LOCAL, slot);
           }
         }
         break;
       }
       case 'ReturnStatement': {
-        if (node.argument) this.expr(node.argument); else this.emit(OPS.PUSH_UNDEF);
-        this.emit(OPS.RET);
+        if (node.argument) this.expr(node.argument); else this.op(OPS.PUSH_UNDEF);
+        this.op(OPS.RET);
         break;
       }
       case 'IfStatement': {
@@ -167,11 +196,11 @@ class Emitter {
         const start = this.here();
         this.expr(node.test);
         const jEnd = this.emitJump(OPS.JMP_IF_FALSE);
-        this.loops.push({ breaks: [], continues: [], continueTarget: start });
+        this.loops.push({ breaks: [], continues: [], continueTarget: start, isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         for (const p of ctx.continues) this.patch(p, start);
-        this.emit(OPS.JMP, start);
+        this.op(OPS.JMP, start);
         const end = this.here();
         this.patch(jEnd, end);
         for (const p of ctx.breaks) this.patch(p, end);
@@ -179,13 +208,13 @@ class Emitter {
       }
       case 'DoWhileStatement': {
         const start = this.here();
-        this.loops.push({ breaks: [], continues: [], continueTarget: -1 });
+        this.loops.push({ breaks: [], continues: [], continueTarget: -1, isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         const condPos = this.here();
         for (const p of ctx.continues) this.patch(p, condPos);
         this.expr(node.test);
-        this.emit(OPS.JMP_IF_TRUE, start);
+        this.op(OPS.JMP_IF_TRUE, start);
         const end = this.here();
         for (const p of ctx.breaks) this.patch(p, end);
         break;
@@ -193,7 +222,7 @@ class Emitter {
       case 'ForStatement': {
         if (node.init) {
           if (node.init.type === 'VariableDeclaration') this.stmt(node.init);
-          else this.expr(node.init), this.emit(OPS.POP);
+          else this.expr(node.init), this.op(OPS.POP);
         }
         const condPos = this.here();
         let jEnd = -1;
@@ -201,13 +230,13 @@ class Emitter {
           this.expr(node.test);
           jEnd = this.emitJump(OPS.JMP_IF_FALSE);
         }
-        this.loops.push({ breaks: [], continues: [], continueTarget: -1 });
+        this.loops.push({ breaks: [], continues: [], continueTarget: -1, isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         const updatePos = this.here();
         for (const p of ctx.continues) this.patch(p, updatePos);
-        if (node.update) { this.expr(node.update); this.emit(OPS.POP); }
-        this.emit(OPS.JMP, condPos);
+        if (node.update) { this.expr(node.update); this.op(OPS.POP); }
+        this.op(OPS.JMP, condPos);
         const end = this.here();
         if (jEnd !== -1) this.patch(jEnd, end);
         for (const p of ctx.breaks) this.patch(p, end);
@@ -216,20 +245,52 @@ class Emitter {
       case 'BreakStatement': {
         if (node.label) fail('labeled break');
         if (!this.loops.length) fail('break outside loop');
-        const ctx = this.loops[this.loops.length - 1];
-        ctx.breaks.push(this.emitJump(OPS.JMP));
+        this.loops[this.loops.length - 1].breaks.push(this.emitJump(OPS.JMP));
         break;
       }
       case 'ContinueStatement': {
         if (node.label) fail('labeled continue');
-        if (!this.loops.length) fail('continue outside loop');
-        const ctx = this.loops[this.loops.length - 1];
-        ctx.continues.push(this.emitJump(OPS.JMP));
+        let target = null;
+        for (let i = this.loops.length - 1; i >= 0; i--) if (this.loops[i].isLoop) { target = this.loops[i]; break; }
+        if (!target) fail('continue outside loop');
+        target.continues.push(this.emitJump(OPS.JMP));
+        break;
+      }
+      case 'SwitchStatement': {
+        const tmp = this.slotCount++;
+        this.expr(node.discriminant);
+        this.op(OPS.STORE_LOCAL, tmp);
+        const caseTests = [];
+        let defaultIdx = -1;
+        for (let i = 0; i < node.cases.length; i++) {
+          const cs = node.cases[i];
+          if (!cs.test) { defaultIdx = i; continue; }
+          this.op(OPS.LOAD_LOCAL, tmp);
+          this.expr(cs.test);
+          this.op(OPS.SEQ);
+          caseTests.push(this.emitJump(OPS.JMP_IF_TRUE));
+        }
+        const jDefault = this.emitJump(OPS.JMP);
+        const swCtx = { breaks: [], continues: [], isLoop: false }; this.loops.push(swCtx);
+        const bodyStarts = new Array(node.cases.length).fill(-1);
+        for (let i = 0; i < node.cases.length; i++) {
+          bodyStarts[i] = this.here();
+          for (const st of node.cases[i].consequent) this.stmt(st);
+        }
+        this.loops.pop();
+        const end = this.here();
+        for (const bp of swCtx.breaks) this.patch(bp, end);
+        const jAll = caseTests;
+        for (let i = 0, ci = 0; i < node.cases.length; i++) {
+          if (node.cases[i].test) { this.patch(jAll[ci], bodyStarts[i]); ci++; }
+        }
+        this.patch(jDefault, defaultIdx !== -1 ? bodyStarts[defaultIdx] : end);
+
         break;
       }
       case 'ThrowStatement': {
         this.expr(node.argument);
-        this.emit(OPS.THROW);
+        this.op(OPS.THROW);
         break;
       }
       case 'TryStatement': {
@@ -240,9 +301,9 @@ class Emitter {
         if (h.param) {
           if (h.param.type !== 'Identifier') fail('catch pattern');
           const slot = this.slots.get(h.param.name);
-          this.emit(OPS.STORE_LOCAL, slot);
+          this.op(OPS.STORE_LOCAL, slot);
         } else {
-          this.emit(OPS.POP);
+          this.op(OPS.POP);
         }
         for (const st of h.body.body) this.stmt(st);
         const jEnd = this.emitJump(OPS.JMP);
@@ -268,21 +329,21 @@ class Emitter {
       case 'NumericLiteral':
       case 'StringLiteral':
       case 'BooleanLiteral':
-        this.emit(OPS.PUSH_K, this.addConst(node.value));
+        this.op(OPS.PUSH_K, this.addConst(node.value));
         break;
       case 'NullLiteral':
-        this.emit(OPS.PUSH_NULL);
+        this.op(OPS.PUSH_NULL);
         break;
       case 'ThisExpression':
-        this.emit(OPS.LOAD_THIS);
+        this.op(OPS.LOAD_THIS);
         break;
       case 'Identifier': {
         const name = node.name;
-        if (name === 'arguments') { this.emit(OPS.PUSH_ARGUMENTS); break; }
-        if (name === 'undefined') { this.emit(OPS.PUSH_UNDEF); break; }
-        if (this.slots.has(name)) { this.emit(OPS.LOAD_LOCAL, this.slots.get(name)); break; }
+        if (name === 'arguments') { this.op(OPS.PUSH_ARGUMENTS); break; }
+        if (name === 'undefined') { this.op(OPS.PUSH_UNDEF); break; }
+        if (this.slots.has(name)) { this.op(OPS.LOAD_LOCAL, this.slots.get(name)); break; }
         if (name === this.selfName) fail('self reference');
-        this.emit(OPS.GET_GLOBAL, this.addConst(name));
+        this.op(OPS.GET_GLOBAL, this.addConst(name));
         break;
       }
       case 'BinaryExpression': {
@@ -290,22 +351,22 @@ class Emitter {
         if (op === undefined) fail('binary ' + node.operator);
         this.expr(node.left);
         this.expr(node.right);
-        this.emit(op);
+        this.op(op);
         break;
       }
       case 'LogicalExpression': {
         if (node.operator === '&&') {
           this.expr(node.left);
-          this.emit(OPS.DUP);
+          this.op(OPS.DUP);
           const j = this.emitJump(OPS.JMP_IF_FALSE);
-          this.emit(OPS.POP);
+          this.op(OPS.POP);
           this.expr(node.right);
           this.patch(j, this.here());
         } else if (node.operator === '||') {
           this.expr(node.left);
-          this.emit(OPS.DUP);
+          this.op(OPS.DUP);
           const j = this.emitJump(OPS.JMP_IF_TRUE);
-          this.emit(OPS.POP);
+          this.op(OPS.POP);
           this.expr(node.right);
           this.patch(j, this.here());
         } else if (node.operator === '??') {
@@ -313,28 +374,28 @@ class Emitter {
           const jRight = this.emitJump(OPS.JMP_IF_NULLISH);
           const jEnd = this.emitJump(OPS.JMP);
           this.patch(jRight, this.here());
-          this.emit(OPS.POP);
+          this.op(OPS.POP);
           this.expr(node.right);
           this.patch(jEnd, this.here());
         } else fail('logical ' + node.operator);
         break;
       }
       case 'UnaryExpression': {
-        if (node.operator === '-') { this.expr(node.argument); this.emit(OPS.NEG); }
+        if (node.operator === '-') { this.expr(node.argument); this.op(OPS.NEG); }
         else if (node.operator === '+') {
-          this.emit(OPS.GET_GLOBAL, this.addConst('Number'));
+          this.op(OPS.GET_GLOBAL, this.addConst('Number'));
           this.expr(node.argument);
-          this.emit(OPS.CALL, 1);
-        } else if (node.operator === '!') { this.expr(node.argument); this.emit(OPS.NOT); }
-        else if (node.operator === '~') { this.expr(node.argument); this.emit(OPS.BIT_NOT); }
-        else if (node.operator === 'void') { this.expr(node.argument); this.emit(OPS.VOID); }
+          this.op(OPS.CALL, 1);
+        } else if (node.operator === '!') { this.expr(node.argument); this.op(OPS.NOT); }
+        else if (node.operator === '~') { this.expr(node.argument); this.op(OPS.BIT_NOT); }
+        else if (node.operator === 'void') { this.expr(node.argument); this.op(OPS.VOID); }
         else if (node.operator === 'typeof') {
           if (node.argument.type === 'Identifier' && !this.slots.has(node.argument.name) &&
               node.argument.name !== 'arguments' && node.argument.name !== 'undefined' && node.argument.name !== this.selfName) {
-            this.emit(OPS.PUSH_K, this.addConst('undefined'));
+            this.op(OPS.PUSH_K, this.addConst('undefined'));
           } else {
             this.expr(node.argument);
-            this.emit(OPS.TYPEOF);
+            this.op(OPS.TYPEOF);
           }
         } else fail('unary ' + node.operator);
         break;
@@ -345,9 +406,9 @@ class Emitter {
         if (slot === undefined) fail('update global');
         const delta = node.operator === '++' ? OPS.ADD : OPS.SUB;
         if (node.prefix) {
-          this.emit(OPS.LOAD_LOCAL, slot, OPS.PUSH_K, this.addConst(1), delta, OPS.DUP, OPS.STORE_LOCAL, slot);
+          this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.PUSH_K, this.addConst(1)); this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
         } else {
-          this.emit(OPS.LOAD_LOCAL, slot, OPS.DUP, OPS.PUSH_K, this.addConst(1), delta, OPS.DUP, OPS.STORE_LOCAL, slot, OPS.POP);
+          this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.DUP); this.op(OPS.PUSH_K, this.addConst(1)); this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot); this.op(OPS.POP);
         }
         break;
       }
@@ -360,22 +421,21 @@ class Emitter {
           } else {
             const op = BIN[node.operator.slice(0, -1)];
             if (op === undefined) fail('assign op ' + node.operator);
-            this.emit(OPS.LOAD_LOCAL, slot);
+            this.op(OPS.LOAD_LOCAL, slot);
             this.expr(node.right);
-            this.emit(op);
+            this.op(op);
           }
-          this.emit(OPS.DUP, OPS.STORE_LOCAL, slot);
+          this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
         } else if (node.left.type === 'MemberExpression' && node.operator === '=') {
           this.expr(node.left.object);
           if (node.left.computed) {
             this.expr(node.left.property);
             this.expr(node.right);
-            this.emit(OPS.SET_ELEM);
+            this.op(OPS.SET_ELEM);
           } else {
             if (node.left.property.type !== 'Identifier') fail('member key');
-            this.emit(OPS.PUSH_K, this.addConst(node.left.property.name));
             this.expr(node.right);
-            this.emit(OPS.SET_PROP);
+            this.op(OPS.SET_PROP, this.addConst(node.left.property.name));
           }
         } else fail('assign target ' + node.left.type);
         break;
@@ -399,16 +459,16 @@ class Emitter {
           if (node.callee.computed) this.expr(node.callee.property);
           else {
             if (node.callee.property.type !== 'Identifier') fail('member key');
-            this.emit(OPS.PUSH_K, this.addConst(node.callee.property.name));
+            this.op(OPS.PUSH_K, this.addConst(node.callee.property.name));
           }
           for (const a of node.arguments) this.expr(a);
-          this.emit(OPS.CALL_METHOD, node.arguments.length);
+          this.op(OPS.CALL_METHOD, node.arguments.length);
         } else if (node.callee.type === 'Super' || node.callee.type === 'Import') {
           fail('super/import call');
         } else {
           this.expr(node.callee);
           for (const a of node.arguments) this.expr(a);
-          this.emit(OPS.CALL, node.arguments.length);
+          this.op(OPS.CALL, node.arguments.length);
         }
         break;
       }
@@ -416,7 +476,7 @@ class Emitter {
         for (const a of node.arguments) if (a.type === 'SpreadElement') fail('spread');
         this.expr(node.callee);
         for (const a of node.arguments) this.expr(a);
-        this.emit(OPS.NEW, node.arguments.length);
+        this.op(OPS.NEW, node.arguments.length);
         break;
       }
       case 'MemberExpression': {
@@ -424,10 +484,10 @@ class Emitter {
         this.expr(node.object);
         if (node.computed) {
           this.expr(node.property);
-          this.emit(OPS.GET_ELEM);
+          this.op(OPS.GET_ELEM);
         } else {
           if (node.property.type !== 'Identifier') fail('member key');
-          this.emit(OPS.GET_PROP, this.addConst(node.property.name));
+          this.op(OPS.GET_PROP, this.addConst(node.property.name));
         }
         break;
       }
@@ -436,11 +496,11 @@ class Emitter {
           if (!el || el.type === 'SpreadElement') fail('array hole/spread');
           this.expr(el);
         }
-        this.emit(OPS.NEW_ARRAY, node.elements.length);
+        this.op(OPS.NEW_ARRAY, node.elements.length);
         break;
       }
       case 'ObjectExpression': {
-        this.emit(OPS.NEW_OBJECT);
+        this.op(OPS.NEW_OBJECT);
         for (const prop of node.properties) {
           if (prop.type !== 'ObjectProperty' || prop.method) fail('object prop ' + prop.type);
           if (prop.computed) this.expr(prop.key);
@@ -450,21 +510,21 @@ class Emitter {
             else if (prop.key.type === 'StringLiteral') k = prop.key.value;
             else if (prop.key.type === 'NumericLiteral') k = String(prop.key.value);
             else fail('object key ' + prop.key.type);
-            this.emit(OPS.PUSH_K, this.addConst(k));
+            this.op(OPS.PUSH_K, this.addConst(k));
           }
           this.expr(prop.value);
-          this.emit(OPS.OBJECT_SET);
+          this.op(OPS.OBJECT_SET);
         }
         break;
       }
       case 'TemplateLiteral': {
-        this.emit(OPS.PUSH_K, this.addConst(node.quasis[0].value.cooked));
+        this.op(OPS.PUSH_K, this.addConst(node.quasis[0].value.cooked));
         for (let i = 0; i < node.expressions.length; i++) {
           this.expr(node.expressions[i]);
-          this.emit(OPS.ADD);
+          this.op(OPS.ADD);
           const q = node.quasis[i + 1].value.cooked;
           if (q !== '') {
-            this.emit(OPS.PUSH_K, this.addConst(q), OPS.ADD);
+            this.op(OPS.PUSH_K, this.addConst(q)); this.op(OPS.ADD);
           }
         }
         break;
@@ -472,13 +532,13 @@ class Emitter {
       case 'SequenceExpression': {
         for (let i = 0; i < node.expressions.length; i++) {
           this.expr(node.expressions[i]);
-          if (i < node.expressions.length - 1) this.emit(OPS.POP);
+          if (i < node.expressions.length - 1) this.op(OPS.POP);
         }
         break;
       }
       case 'AwaitExpression': {
         this.expr(node.argument);
-        this.emit(OPS.AWAIT);
+        this.op(OPS.AWAIT);
         break;
       }
       default:
@@ -500,17 +560,21 @@ function compileSource(source, opts = {}) {
 
   const definitions = [];
   let nextId = opts.startId || 1;
+  const permEnabled = opts.opcodeRandomization !== false;
+  const decoys = opts.handlerDecoys === false ? 0 : 16;
 
   traverse(ast, {
     FunctionDeclaration(p) { tryVirtualize(p); },
-    FunctionExpression(p) { tryVirtualize(p); }
+    FunctionExpression(p) { tryVirtualize(p); },
+    ArrowFunctionExpression(p) { tryVirtualize(p); },
+    ObjectMethod(p) { tryVirtualize(p); },
+    ClassMethod(p) { tryVirtualize(p); }
   });
 
   function tryVirtualize(p) {
     const node = p.node;
     if (node.generator) return;
-    if (node.body.type !== 'BlockStatement') return;
-    if (p.parentPath && p.parentPath.node && p.parentPath.node.type === 'ObjectMethod') return;
+    if (node.type === 'ClassMethod' && node.kind === 'get') { /* getters support body too */ }
     let em;
     try {
       em = new Emitter(p, node, nextId).compile();
@@ -521,26 +585,30 @@ function compileSource(source, opts = {}) {
     const id = nextId++;
     const meta = {
       id,
-      name: node.id ? node.id.name : '(anonymous)',
-      params: node.params.map((x) => x.name),
+      name: (node.id && node.id.name) || node.type,
+      params: node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
       isAsync: !!node.async,
       slots: em.slotCount,
       consts: em.consts,
       handlers: em.handlers,
       code: []
     };
-    meta.code = mask(em.code, require('../runtime/sah-runtime.js').keyOf(meta));
+    let finalCode = em.code;
+    if (permEnabled) {
+      const pr = shufflePerm(59, decoys);
+      finalCode = em.code.map((w, i) => (em.opPositions.has(i) ? pr.toLocal[w] : w));
+      meta.perm = pr.perm;
+    }
+    meta.code = blake3Mask(finalCode, meta);
     definitions.push(meta);
-    // replace body with: return __sah.exec(ID, arguments, this);
-    node.body = t.blockStatement([
-      t.returnStatement(
-        t.callExpression(t.identifier('__sah.exec'), [
-          t.numericLiteral(id),
-          t.identifier('arguments'),
-          t.thisExpression()
-        ])
-      )
+
+    const argsExpr = node.type === 'ArrowFunctionExpression'
+      ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
+      : t.identifier('arguments');
+    const execCall = t.callExpression(t.identifier('__sah.exec'), [
+      t.numericLiteral(id), argsExpr, t.thisExpression()
     ]);
+    node.body = t.blockStatement([t.returnStatement(execCall)]);
   }
 
   const out = generate(ast, { comments: true }, source);

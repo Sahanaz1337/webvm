@@ -12,10 +12,28 @@ JS 字节码虚拟机虚拟化 + 分块加密壳 + 低请求防爬认证。适�
 
 ## 状态
 
-**v0.2 — 端到端最小可用版本（配置 + 编译器 + VM + 打包 + 检测器 + 协议参考实现）**
+**v0.3 — 端到端可运行版本（编译器 + BLAKE3 加密 VM + AST 混淆 + 打包 + 插件 + 防爬协议）**
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
+| 全量配置 / 三语 i18n / 五档强度 / 本地面板 | ✅ | `root/sahanaz1337/`, `bin/sah-pack.js` |
+| 编译器：资格检查、AST → 字节码、异常表、BLAKE3-XOF 加密（密钥不落地）、按函数随机 opcode | ✅ | `src/compiler/index.js` |
+| 支持语法 | ✅ 普通/异步函数、箭头函数、对象/类方法、switch、for/while/do-while、try/catch、this/arguments、模板串、逻辑短路、空值合并 | `src/compiler/index.js` |
+| 运行时：BLAKE3-XOF 解密 + `perm` 查表 + 异常回卷 + async 挂起恢复 | ✅ | `src/runtime/sah-runtime.js` |
+| AST 层混淆：字符串数组编码（UTF-8 安全）+ 局部标识符重命名 | ✅ | `src/compiler/obfuscate.js` |
+| 打包器：`dist/` → HTML 注入 runtime/guard、原地打包、SHA-256 清单 | ✅ | `src/packer/index.js` |
+| Vite / Webpack 插件 | ✅ | `src/plugins/{vite,webpack}.js` |
+| 检测器：11 项（分级）+ 打分 + 客户端 attest hook | ✅ | `src/runtime/sah-guard.js` |
+| 协议参考：Node（已测试）+ Rust axum 参考源码 | ✅ Node / 参考 | `src/server/attest.js`, `examples/rust-axum/src/attest.rs` |
+| 官方 BLAKE3 测试向量 35 组验证 | ✅ | `test/vectors/blake3.json` |
+
+**仍未实现（诚实说明）**：
+- `nestedVM` 双解释器嵌套（配置项开放，运行时尚未做第二解释器）
+- 闭包捕获外层变量、自引用递归、`for-of`/`for-in`、解构/展开、生成器的 VM 支持 → 当前自动保留原函数（不破坏语义）
+- Rust axum 中间件为参考源码，未在 CI 中编译验证
+- 防爬强度本质为“抬成本”，服务端限流/行为检测仍是最终防线
+
+---|---|---|
 | 全量配置 / 三语 i18n / 五档强度 / 本地面板 | ✅ | `root/sahanaz1337/`, `bin/sah-pack.js` |
 | 编译器：函数资格检查、AST → 字节码、密钥按常量池派生、异常表 | ✅ | `src/compiler/index.js` |
 | 运行时：栈式字节码 VM + async 续体（generator 驱动挂起/恢复） | ✅ | `src/runtime/sah-runtime.js` |

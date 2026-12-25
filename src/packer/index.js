@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { compileSource } = require('../compiler');
+const { obfuscateAst } = require('../compiler/obfuscate');
 
 function walk(dir, base = dir, out = []) {
   for (const name of fs.readdirSync(dir).sort()) {
@@ -24,6 +25,7 @@ function posixRel(fromFile, targetRel) {
 function injectRuntime(html, tags) {
   const tag = tags;
   const headMatch = html.match(/<head[^>]*>/i);
+  if (html.indexOf('sah-runtime.js') !== -1) return html;
   if (headMatch) {
     const at = headMatch.index + headMatch[0].length;
     return html.slice(0, at) + '\n' + tag + html.slice(at);
@@ -65,15 +67,27 @@ function pack(opts) {
       const code = fs.readFileSync(srcPath, 'utf8');
       const res = compileSource(code, { startId: nextId });
       nextId = res.nextId;
+      let outCode = code;
       if (res.count > 0) {
         for (const d of res.definitions) definitions.push(d);
-        fs.writeFileSync(outPath, res.code + '\n', 'utf8');
+        outCode = res.code;
         summary.transformed++;
         summary.virtualized += res.count;
       } else {
-        fs.writeFileSync(outPath, code, 'utf8');
         summary.skipped.push(relPosix);
       }
+      if (config.ast) {
+        try {
+          outCode = obfuscateAst(outCode, {
+            stringArray: !!(config.ast.stringArray && config.ast.stringArray.enabled),
+            stringThreshold: config.ast.stringArray ? config.ast.stringArray.threshold : 3,
+            identifierRenaming: !!(config.ast.identifierRenaming && config.ast.identifierRenaming.enabled)
+          });
+        } catch (e) {
+          // AST pass failure never breaks the build: fall back to VM-only output
+        }
+      }
+      fs.writeFileSync(outPath, outCode + '\n', 'utf8');
     } else if (ext === '.html') {
       const html = fs.readFileSync(srcPath, 'utf8');
       const relScript = posixRel(relPosix, 'sah-runtime.js');
@@ -84,7 +98,7 @@ function pack(opts) {
       }
       fs.writeFileSync(outPath, injectRuntime(html, tags), 'utf8');
     } else {
-      fs.copyFileSync(srcPath, outPath);
+      if (srcPath !== outPath) fs.copyFileSync(srcPath, outPath);
     }
 
     const data = fs.readFileSync(outPath);
@@ -92,7 +106,8 @@ function pack(opts) {
   }
 
   const runtimePath = path.resolve(__dirname, '..', 'runtime', 'sah-runtime.js');
-  const runtimeSrc = fs.readFileSync(runtimePath, 'utf8');
+  const blake3Path = path.resolve(__dirname, '..', 'crypto', 'blake3.js');
+  const runtimeSrc = fs.readFileSync(blake3Path, 'utf8') + '\n' + fs.readFileSync(runtimePath, 'utf8');
   const registrySrc = definitions.map((d) => `__sah.define(${d.id}, ${JSON.stringify(d)});`).join('\n');
   fs.writeFileSync(path.join(output, 'sah-runtime.js'), runtimeSrc + '\n' + registrySrc + '\n', 'utf8');
   if (guardEnabled) {

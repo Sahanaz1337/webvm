@@ -1,6 +1,7 @@
 /* Sahanaz WebVM runtime — bytecode VM interpreter (fetch → decode → execute → dispatch)
  * Works in browsers and Node. Exposes global __sah.
- * v0.1: xorshift keystream placeholder for bytecode masking; BLAKE3-XOF integration is tracked for M3.
+ * Bytecode encrypted with BLAKE3-XOF keystream; key derived from consts/params/name (not stored).
+ * Opcode numbers permuted per function via fn.perm.
  */
 (function (root) {
   'use strict';
@@ -45,19 +46,41 @@
     return hash32(JSON.stringify(fn.consts) + '|' + (fn.params || []).join(',') + '|' + (fn.name || ''));
   }
 
-  // xorshift32 keystream (placeholder; swap to BLAKE3-XOF in M3)
-  function unmask(code, seed) {
-    var x = (seed | 0) || 1;
-    var out = new Array(code.length);
-    for (var i = 0; i < code.length; i++) {
-      x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
-      out[i] = (code[i] ^ x) | 0;
+  var blake3lib = (typeof root !== 'undefined' && root.blake3js) ? root.blake3js
+    : (typeof require === 'function' ? require('../crypto/blake3.js') : null);
+
+  function utf8(s) {
+    var out = [], i, c, cp;
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        var lo = s.charCodeAt(i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) { cp = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00); i++; }
+        else cp = c;
+      } else cp = c;
+      if (cp < 0x80) out.push(cp);
+      else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 63));
+      else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+    }
+    return new Uint8Array(out);
+  }
+
+  function unmask(meta) {
+    var keyStr = JSON.stringify(meta.consts) + '|' + (meta.params || []).join(',') + '|' + (meta.name || '');
+    var key32 = blake3lib.hashBytes(utf8(keyStr));
+    var stream = blake3lib.xofBytes(utf8('webvm-bc|' + (meta.name || '') + '|' + (meta.params || []).join(',')), meta.code.length * 4, key32);
+    var out = new Array(meta.code.length);
+    for (var i = 0; i < meta.code.length; i++) {
+      var w = (stream[i * 4] | (stream[i * 4 + 1] << 8) | (stream[i * 4 + 2] << 16) | (stream[i * 4 + 3] << 24)) | 0;
+      out[i] = (meta.code[i] ^ w) | 0;
     }
     return out;
   }
 
   function* run(fn, args, thisArg) {
-    var code = unmask(fn.code, keyOf(fn));
+    var code = fn._decoded || (fn._decoded = unmask(fn));
+    var perm = fn.perm || null;
     var K = fn.consts;
     var stack = [];
     var sp = 0;
@@ -74,7 +97,8 @@
     while (true) {
       try {
         while (true) {
-          var op = code[pc++];
+          var rawOp = code[pc++];
+          var op = perm ? perm[rawOp] : rawOp;
           var a, b, c, obj, key, val, fnv, arr, n;
           switch (op) {
             case OPS.PUSH_K: push(K[code[pc++]]); break;

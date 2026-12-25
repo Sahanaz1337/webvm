@@ -6,9 +6,12 @@
 
 - 字节码：一维整数数组（opcode + 内联操作数）。
 - 常量池 `consts`：字符串、数字、对象键名。
-- 加密/掩码：当前用 xorshift32 密钥流对整数逐字 XOR（M3 换 BLAKE3-XOF）。
-- **密钥不落地**：密钥由 `hash32(JSON(consts) + params + name)` 派生，篡改常量池或函数表会改变密钥 → 解出垃圾指令，没有可 patch 的 `if(tampered)`。
+- 加密：**BLAKE3-XOF** 密钥流（4 字节一个字）逐字 XOR，实现见 `src/crypto/blake3.js`（通过官方 35 组测试向量）。
+- **密钥不落地**：`key32 = BLAKE3(consts + params + name)`，密钥流 `BLAKE3-XOF("webvm-bc|name|params", key=key32)`。
+  篡改常量池/函数名/参数表 → 密钥变化 → 解出垃圾指令，**没有 `if(tampered)` 检查点**（已在测试中验证）。
+- **opcode 按函数随机化**：每个函数的 opcode 编号经独立洗牌置换，运行时 `perm[localOp] -> semanticOp` 映射；`perm` 尾部含诱饵槽位（永不执行）。
 - 异常表：`handlers: [{ start, end, handler, stack }]`，异常时回卷栈并跳入 handler。
+- 合格函数类型：`FunctionDeclaration` / `FunctionExpression` / `ArrowFunctionExpression` / `ObjectMethod` / `ClassMethod`。
 
 ## 操作码表
 

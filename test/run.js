@@ -5,12 +5,12 @@ const vm = require('vm');
 const assert = require('assert');
 const { compileSource } = require('../src/compiler');
 
-const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime', 'sah-runtime.js'), 'utf8');
+const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'crypto', 'blake3.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime', 'sah-runtime.js'), 'utf8');
 
 function run(source, expr, extra = {}) {
   const { code, definitions } = compileSource(source);
   const sandbox = Object.assign({
-    console, Math, JSON, Object, Array, String, Number, Boolean, Promise, Reflect,
+    console, Math, JSON, Object, Array, String, Number, Boolean, Promise, Reflect, TextEncoder, Uint8Array,
     TypeError, ReferenceError, Error, RegExp, Map, Set, parseInt, parseFloat, isNaN, setTimeout
   }, extra);
   vm.createContext(sandbox);
