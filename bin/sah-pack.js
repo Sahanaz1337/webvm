@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { pack } = require('../src/packer');
+const { resolveConfigObject } = require('../src/config/resolve');
 
 const ROOT = path.resolve(__dirname, '..');
 const CFG_DIR = path.join(ROOT, 'root', 'sahanaz1337');
@@ -56,24 +57,8 @@ function configPathFromArgs(args) {
 function resolveConfig(cfgPath, strengthOverride) {
   const full = readJson(FULL_PATH);
   const user = fs.existsSync(cfgPath) ? readJson(cfgPath) : full;
-  const profiles = readJson(PROFILES_PATH).presets;
-  const schema = readJson(SCHEMA_PATH);
-  const strength = strengthOverride || user.strength || 'standard';
-  const preset = profiles[strength] || {};
-  const resolved = clone(full);
-  for (const [k, v] of Object.entries(preset)) setPath(resolved, k, v);
-  const fullFlat = flatten(full);
-  const userFlat = flatten(user);
-  for (const o of schema.options) {
-    const p = o.path;
-    if (p === 'strength' || p === 'locale' || p === 'version' || p === 'overrides') continue;
-    if (p in userFlat && JSON.stringify(userFlat[p]) !== JSON.stringify(fullFlat[p])) {
-      setPath(resolved, p, userFlat[p]);
-    }
-  }
-  for (const [k, v] of Object.entries(user.overrides || {})) setPath(resolved, k, v);
-  setPath(resolved, 'strength', strength);
-  return { resolved, full, user, schema, strength };
+  const resolved = resolveConfigObject(user, { strength: strengthOverride || user.strength });
+  return { resolved, full, user, schema: readJson(SCHEMA_PATH), strength: resolved.strength };
 }
 
 function validate(cfgPath) {

@@ -18,32 +18,43 @@ function uniqueName(source) {
   return n;
 }
 
+let b54Counter = 0;
+const B54_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
+function nextBase54Name() {
+  b54Counter++;
+  let n = b54Counter, out = '';
+  while (n > 0) { n--; out = B54_CHARS[n % B54_CHARS.length] + out; n = Math.floor(n / B54_CHARS.length); }
+  return '_$' + out;
+}
+
 /**
- * AST-level obfuscation (string-array encoding + local identifier renaming).
- * Skips module specifiers, directives, require/import string args.
+ * AST-level obfuscation: string-array encoding, local identifier renaming,
+ * optional control-flow flattening (simple straight-line functions) and dead-code injection.
+ * Failures on individual nodes are skipped (never break semantics).
  */
 function obfuscateAst(source, opts = {}) {
   const stringArray = !!opts.stringArray;
   const rename = !!opts.identifierRenaming;
-  if (!stringArray && !rename) return source;
+  const cff = !!opts.controlFlowFlattening;
+  const deadCode = !!opts.deadCode;
+  if (!stringArray && !rename && !cff && !deadCode) return source;
 
   const ast = parser.parse(source, { sourceType: 'unambiguous', allowReturnOutsideFunction: true });
 
   if (rename) {
+    const gen = opts.identifierGenerator === 'base54' ? nextBase54Name : () => '_0x' + randHex(6);
     traverse(ast, {
       Program(programPath) {
         programPath.traverse({
           Function(fnPath) {
-            const bodySrc = source;
-            if (bodySrc.includes('eval(')) return;
+            if (source.includes('eval(')) return;
             const scope = fnPath.scope;
             const bindings = scope.bindings;
             for (const name of Object.keys(bindings)) {
               const b = bindings[name];
-              if (b.kind !== 'var' && b.kind !== 'let' && b.kind !== 'const' && b.kind !== 'param') continue;
+              if (!['var', 'let', 'const', 'param'].includes(b.kind)) continue;
               if (b.scope !== scope) continue;
-              const fresh = '_0x' + randHex(6);
-              try { scope.rename(name, fresh); } catch (e) { /* keep original */ }
+              try { scope.rename(name, gen()); } catch (e) { /* keep */ }
             }
           }
         });
@@ -51,8 +62,72 @@ function obfuscateAst(source, opts = {}) {
     });
   }
 
+  if (cff || deadCode) {
+    const rate = opts.deadCodeRate === undefined ? 0.2 : opts.deadCodeRate;
+    traverse(ast, {
+      BlockStatement(p) {
+        const f = p.parentPath;
+        if (!f || (!f.isFunction() && !p.parentPath.isProgram())) return;
+        if (!Array.isArray(p.node.body) || !p.node.body.length) return;
+
+        // CFF on simple top-level straight-line blocks only
+        if (cff && p.node.body.length >= 2 && p.node.body.length <= 20) {
+          const allow = new Set(['VariableDeclaration', 'ExpressionStatement', 'ReturnStatement']);
+          if (!p.node.body.every((s) => allow.has(s.type))) return;
+          // require unique declared names across this block to avoid switch lexical collisions
+          const names = [];
+          for (const s of p.node.body) {
+            if (s.type === 'VariableDeclaration') {
+              if (s.kind !== 'var') return;
+              for (const d of s.declarations) { if (d.id.type !== 'Identifier') return; names.push(d.id.name); }
+            }
+            if (s.type === 'ReturnStatement' && !s.argument) return;
+          }
+          if (new Set(names).size !== names.length) return;
+          const cffRate = opts.cffThreshold === undefined ? 0.75 : opts.cffThreshold;
+          if (Math.random() > Math.min(1, cffRate + 0.0001) && cffRate < 1) {
+            if (Math.random() > cffRate) return;
+          }
+          const stVar = uniqueName(source) + '_st';
+          const order = p.node.body.map((_, i) => i);
+          for (let i = order.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+          }
+          const stateOf = order; // statement index -> state token (random permutation)
+          const cases = [];
+          for (let i = 0; i < p.node.body.length; i++) {
+            const nextSt = i + 1 < p.node.body.length ? stateOf[i + 1] : -1;
+            cases.push(t.switchCase(t.numericLiteral(stateOf[i]), [
+              t.blockStatement([
+                t.cloneNode(p.node.body[i]),
+                t.expressionStatement(t.assignmentExpression('=', t.identifier(stVar), t.numericLiteral(nextSt))),
+                t.breakStatement()
+              ])
+            ]));
+          }
+          const loop = t.whileStatement(
+            t.binaryExpression('!==', t.identifier(stVar), t.unaryExpression('-', t.numericLiteral(1))),
+            t.switchStatement(t.identifier(stVar), cases)
+          );
+          const initStmt = t.variableDeclaration('var', [t.variableDeclarator(t.identifier(stVar), t.numericLiteral(stateOf[0]))]);
+          p.node.body = [initStmt, loop];
+        }
+        if (deadCode && Math.random() < Math.min(1, rate * 2)) {
+          const dead = parser.parse(
+            `if (typeof Math === 'number') { Math.floor(Math.E * 7); }`
+          ).program.body[0];
+          const idx = Math.floor(Math.random() * p.node.body.length);
+          p.node.body.splice(idx, 0, t.cloneNode(dead));
+        }
+
+      }
+    });
+  }
+
   if (stringArray) {
-    const key = 1 + Math.floor(Math.random() * 254);
+    const encoding = opts.stringEncoding || 'blake3-xof';
+    const key = encoding === 'base64' ? 0 : (1 + Math.floor(Math.random() * 254));
     const strings = [];
     const indices = new Map();
     const threshold = opts.stringThreshold || 2;
@@ -60,7 +135,7 @@ function obfuscateAst(source, opts = {}) {
 
     const skipPath = (p) => {
       if (p.isDirectiveLiteral && p.isDirectiveLiteral()) return true;
-      if (p.parentPath.isDirective()) return true;
+      if (p.parentPath.isDirective && p.parentPath.isDirective()) return true;
       if (p.parentPath.isImportDeclaration() || p.parentPath.isExportAllDeclaration()) return true;
       if (p.parentPath.isExportNamedDeclaration()) return true;
       if (p.parentPath.isCallExpression()) {

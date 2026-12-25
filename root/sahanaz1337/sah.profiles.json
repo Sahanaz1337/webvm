@@ -12,11 +12,12 @@
       "ast.selfDefending.enabled": false,
       "detectors.mode": "off",
       "protocol.pow.enabled": false,
-      "protocol.token.ttlSeconds": 86400
+      "protocol.token.ttlSeconds": 86400,
+      "shell.integrity.enabled": false
     },
     "basic": {
       "vm.coverage": 0.3,
-      "vm.scoreThreshold": 70,
+      "vm.scoreThreshold": 30,
       "vm.isa.handlerVariants": 2,
       "vm.isa.handlerDecoys": false,
       "vm.isa.metamorphic": false,
@@ -35,7 +36,7 @@
     "standard": {},
     "strong": {
       "vm.coverage": 0.85,
-      "vm.scoreThreshold": 40,
+      "vm.scoreThreshold": 10,
       "vm.isa.handlerVariants": 6,
       "vm.isa.enginePoolSize": 6,
       "protocol.token.ttlSeconds": 600,
@@ -45,7 +46,7 @@
     },
     "max": {
       "vm.coverage": 1.0,
-      "vm.scoreThreshold": 20,
+      "vm.scoreThreshold": 0,
       "vm.isa.handlerVariants": 8,
       "vm.isa.enginePoolSize": 8,
       "vm.isa.superOps": true,

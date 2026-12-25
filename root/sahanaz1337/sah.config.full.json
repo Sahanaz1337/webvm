@@ -39,8 +39,8 @@
   },
   "vm": {
     "enabled": true,
-    "coverage": 0.7,
-    "scoreThreshold": 50,
+    "coverage": 1.0,
+    "scoreThreshold": 0,
     "include": [],
     "exclude": [],
     "nested": {
@@ -103,29 +103,89 @@
     "mode": "score",
     "sampleIntervalMs": 50,
     "items": {
-      "webdriver": { "enabled": true, "weight": 30, "tier": "low" },
-      "headlessUA": { "enabled": true, "weight": 30, "tier": "low" },
-      "plugins": { "enabled": true, "weight": 10, "tier": "low" },
-      "isTrusted": { "enabled": true, "weight": 15, "tier": "low" },
-      "envConsistency": { "enabled": true, "weight": 20, "tier": "low" },
-      "cdp": { "enabled": true, "weight": 35, "tier": "mid" },
-      "stealthOverride": { "enabled": true, "weight": 25, "tier": "mid" },
-      "behaviorEntropy": { "enabled": true, "weight": 25, "tier": "mid" },
-      "devtools": { "enabled": false, "weight": 40, "tier": "high" },
-      "debuggerTiming": { "enabled": false, "weight": 30, "tier": "high" },
-      "stackCheck": { "enabled": false, "weight": 20, "tier": "high" }
+      "webdriver": {
+        "enabled": true,
+        "weight": 30,
+        "tier": "low"
+      },
+      "headlessUA": {
+        "enabled": true,
+        "weight": 30,
+        "tier": "low"
+      },
+      "plugins": {
+        "enabled": true,
+        "weight": 10,
+        "tier": "low"
+      },
+      "isTrusted": {
+        "enabled": true,
+        "weight": 15,
+        "tier": "low"
+      },
+      "envConsistency": {
+        "enabled": true,
+        "weight": 20,
+        "tier": "low"
+      },
+      "cdp": {
+        "enabled": true,
+        "weight": 35,
+        "tier": "mid"
+      },
+      "stealthOverride": {
+        "enabled": true,
+        "weight": 25,
+        "tier": "mid"
+      },
+      "behaviorEntropy": {
+        "enabled": true,
+        "weight": 25,
+        "tier": "mid"
+      },
+      "devtools": {
+        "enabled": false,
+        "weight": 40,
+        "tier": "high"
+      },
+      "debuggerTiming": {
+        "enabled": false,
+        "weight": 30,
+        "tier": "high"
+      },
+      "stackCheck": {
+        "enabled": false,
+        "weight": 20,
+        "tier": "high"
+      }
     }
   },
   "protocol": {
     "token": {
       "ttlSeconds": 600,
       "refresh": "response-header",
-      "bind": { "fingerprint": true, "ua": true, "ipPrefix": false },
+      "bind": {
+        "fingerprint": true,
+        "ua": true,
+        "ipPrefix": false
+      },
       "algorithm": "ed25519",
-      "cookie": { "name": "__sa_t", "httpOnly": true, "secure": true, "sameSite": "Lax" }
+      "cookie": {
+        "name": "__sa_t",
+        "httpOnly": true,
+        "secure": true,
+        "sameSite": "Lax"
+      }
     },
-    "attest": { "header": "X-SA-Attest", "maxBytes": 2048, "singleFlight": true },
-    "fingerprintHeader": { "enabled": true, "name": "X-SA-Fp" },
+    "attest": {
+      "header": "X-SA-Attest",
+      "maxBytes": 2048,
+      "singleFlight": true
+    },
+    "fingerprintHeader": {
+      "enabled": true,
+      "name": "X-SA-Fp"
+    },
     "pow": {
       "enabled": true,
       "algorithm": "blake3",
@@ -134,20 +194,47 @@
       "maxDifficulty": 24,
       "nonceHmac": true
     },
-    "challenge": { "status": 428 },
-    "serverScore": { "recompute": true, "trustClientScore": false },
-    "risk": { "low": 30, "medium": 60, "high": 80, "critical": 95 },
-    "response": { "low": "allow", "medium": "challenge", "high": "decoy", "critical": "deny" }
+    "challenge": {
+      "status": 428
+    },
+    "serverScore": {
+      "recompute": true,
+      "trustClientScore": false
+    },
+    "risk": {
+      "low": 30,
+      "medium": 60,
+      "high": 80,
+      "critical": 95
+    },
+    "response": {
+      "low": "allow",
+      "medium": "challenge",
+      "high": "decoy",
+      "critical": "deny"
+    }
   },
   "server": {
-    "verify": { "stateless": true },
-    "rateLimit": { "enabled": true, "perTokenPerMinute": 120, "perIpPerMinute": 60 },
-    "edgeFingerprint": { "enabled": false },
-    "decoy": { "enabled": true }
+    "verify": {
+      "stateless": true
+    },
+    "rateLimit": {
+      "enabled": true,
+      "perTokenPerMinute": 120,
+      "perIpPerMinute": 60
+    },
+    "edgeFingerprint": {
+      "enabled": false
+    },
+    "decoy": {
+      "enabled": true
+    }
   },
   "runtime": {
     "requestBudget": "session",
-    "beacon": { "enabled": false }
+    "beacon": {
+      "enabled": false
+    }
   },
   "overrides": {}
 }

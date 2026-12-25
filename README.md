@@ -12,7 +12,20 @@ JS 字节码虚拟机虚拟化 + 分块加密壳 + 低请求防爬认证。适�
 
 ## 状态
 
-**v0.5 — 无语法降级版（VM 支持生成器/默认值参数/rest，闭包/递归/解构/for-of，nestedVM 双层虚拟机，Rust axum 测试）**
+**v0.6 — 完全自定义 + 全开关真实生效版**
+
+新增与强化（所有配置项不再是摆设，写入管线）：
+- **统一配置解析器** `src/config/resolve.js`：优先级 `默认值 → strength 档位预设 → 文件显式改动的字段 → overrides 点路径覆盖`，CLI / packer / Vite / Webpack 插件共用。
+- **整组开关可关**：
+  - `vm.enabled: false` → 不做 VM 编译，不产出、不注入 `sah-runtime.js`
+  - `detectors.mode: "off"` → 不产出、不注入 `sah-guard.js`
+  - `shell.integrity.enabled: false` / `shell.enabled: false` → 不写清单（`strength: "off"` 全部关闭，原样输出干净代码）
+- **函数选择器生效**：`vm.include` / `vm.exclude`（支持名称/路径与 `*` 通配，`include` 强制纳入）+ `vm.scoreThreshold`（按 AST 规模打分筛选）+ `vm.coverage`（按比例挑选高分函数）。
+- **AST 混淆全部实现**：`stringArray`（编码可选）、`controlFlowFlattening`（状态洗牌 + switch 状态机，安全直块自动判断）、`deadCode`（无副作用恒假谓词注入）、`identifierRenaming`（`hex` / `base54` 两种命名生成器）。
+- **运行时随机化开关**：`vm.isa.opcodeRandomization`、`vm.handlerDecoys` 关闭时不生成置换表。
+- **壳模式**：`shell.loaderStub.inline: true` 直接把运行时内联进 HTML `<script>`。
+- **检测器逐项生效**：`detectors.items.*.enabled/weight` 与 `protocol.attest.header` 写入自动初始化的 `sah-guard.js` 并挂载 `fetch` 单飞注入；服务端新增 `createGuardFromConfig(config)` 按 `protocol`（token TTL/cookie 名/header/PoW/风险阈值/响应策略）创建验证器。
+
 
 | 模块 | 状态 | 位置 |
 |---|---|---|

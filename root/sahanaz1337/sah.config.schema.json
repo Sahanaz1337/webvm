@@ -168,12 +168,12 @@
     {
       "path": "vm.coverage",
       "type": "number",
-      "default": 0.7
+      "default": 1.0
     },
     {
       "path": "vm.scoreThreshold",
       "type": "number",
-      "default": 50
+      "default": 0
     },
     {
       "path": "vm.include",

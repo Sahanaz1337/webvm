@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const { pack } = require('../packer');
+const { resolveConfigObject } = require('../config/resolve');
 
 /**
  * Webpack plugin: pack the final output directory in place on 'done'.
@@ -24,7 +25,7 @@ class WebvmPlugin {
           if (fs.existsSync(p)) user = JSON.parse(fs.readFileSync(p, 'utf8'));
         }
         const full = this.options.fullConfig || require('../../root/sahanaz1337/sah.config.full.json');
-        const cfg = Object.assign({}, full, user);
+        const cfg = resolveConfigObject(Object.assign({}, user)); void full;
         const summary = pack({ input: dir, output: dir, config: cfg });
         if (this.options.logger !== false) console.log('[webvm] webpack packed: ' + summary.virtualized + ' functions');
         callback(null, summary);

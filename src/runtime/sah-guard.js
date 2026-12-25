@@ -132,10 +132,22 @@
     }
 
     function toB64Url(str) {
-      var b64 = (typeof btoa === 'function')
-        ? btoa(str)
-        : Buffer.from(str, 'utf8').toString('base64');
-      return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      var tbl = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      var bytes = [], i;
+      for (i = 0; i < str.length; i++) {
+        var c = str.charCodeAt(i);
+        if (c < 128) bytes.push(c);
+        else if (c < 2048) bytes.push(192 | (c >> 6), 128 | (c & 63));
+        else bytes.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63));
+      }
+      var out = '';
+      for (i = 0; i < bytes.length; i += 3) {
+        var b0 = bytes[i], b1 = i + 1 < bytes.length ? bytes[i + 1] : 0, b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+        out += tbl[b0 >> 2] + tbl[((b0 & 3) << 4) | (b1 >> 4)];
+        out += (i + 1 < bytes.length) ? tbl[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+        out += (i + 2 < bytes.length) ? tbl[b2 & 63] : '=';
+      }
+      return out.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
     function buildAttestHeader() {
@@ -163,7 +175,7 @@
           } catch (e) { state.attested = true; }
           state.inflight = false;
         }
-        return originalFetch.call(self, input, init);
+        return originalFetch.call(w, input, init);
       }
       w.fetch = wrappedFetch;
       w.__sah_fetch_wrapped = true;
@@ -173,11 +185,23 @@
     return { collect: collect, buildAttestHeader: buildAttestHeader, attach: attach, state: state };
   }
 
+  function startSampling(w) {
+    if (!w || typeof w.addEventListener !== 'function' || w.__sah_sampling) return;
+    w.__sah_sampling = true;
+    function onPtr(ev) { markEventTrusted(w, ev && ev.isTrusted); }
+    w.addEventListener('pointerdown', onPtr, { passive: true });
+    w.addEventListener('keydown', onPtr, { passive: true });
+    w.addEventListener('mousemove', function (ev) {
+      if (ev && ev.isTrusted) markEventTrusted(w, true);
+    }, { passive: true });
+  }
+
   var api = {
     DEFAULT_WEIGHTS: DEFAULT_WEIGHTS,
     DETECTORS: DETECTORS,
     runDetectors: runDetectors,
     markEventTrusted: markEventTrusted,
+    startSampling: startSampling,
     createClient: createClient
   };
 

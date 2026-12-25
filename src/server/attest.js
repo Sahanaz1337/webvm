@@ -115,6 +115,7 @@ function createGuard(opts = {}) {
   const responsePolicy = opts.response || { low: 'allow', medium: 'challenge', high: 'decoy', critical: 'deny' };
   const powDifficulty = opts.powDifficulty || 12;
   const cookieName = opts.cookieName || '__sa_t';
+  const cookieSuffix = `; Path=/; HttpOnly; SameSite=${opts.sameSite || 'Lax'}${opts.secure === false ? '' : '; Secure'}; Max-Age=${ttl}`;
   const headerName = opts.headerName || 'X-SA-Attest';
   const buckets = new Map();
   const usedJti = new Set();
@@ -179,7 +180,7 @@ function createGuard(opts = {}) {
       const tok = issueTokenForClaims({ sid: crypto.randomBytes(6).toString('hex'), risk: score, fph: String(score) });
       return {
         status: 200,
-        headers: { 'set-cookie': `${cookieName}=${tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ttl}` },
+        headers: { 'set-cookie': `${cookieName}=${tok}${cookieSuffix}` },
         body: { ok: true, score },
         decision: 'issued',
         token: tok
@@ -194,7 +195,7 @@ function createGuard(opts = {}) {
       const diff = Number(parts[3] || powDifficulty);
       if (verifyPow(hmacKey, chHeader, String(powSol), diff)) {
         const tok = issueTokenForClaims({ sid: crypto.randomBytes(6).toString('hex'), risk: 0, pow: true });
-        return { status: 200, headers: { 'set-cookie': `${cookieName}=${tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ttl}` }, body: { ok: true, powVerified: true }, decision: 'pow-ok', token: tok };
+        return { status: 200, headers: { 'set-cookie': `${cookieName}=${tok}${cookieSuffix}` }, body: { ok: true, powVerified: true }, decision: 'pow-ok', token: tok };
       }
       return { status: 403, headers: {}, body: { error: 'bad_pow' }, decision: 'deny' };
     }
@@ -215,7 +216,27 @@ function parseCookies(str) {
   return out;
 }
 
+
+function createGuardFromConfig(cfg = {}, opts = {}) {
+  const items = (cfg.detectors && cfg.detectors.items) || {};
+  const weights = {};
+  for (const [k, v] of Object.entries(items)) if (typeof v.weight === 'number') weights[k] = v.weight;
+  const p = cfg.protocol || {};
+  const t = p.token || {};
+  return createGuard(Object.assign({
+    weights: Object.keys(weights).length ? Object.assign({}, DEFAULT_WEIGHTS, weights) : DEFAULT_WEIGHTS,
+    ttlSeconds: t.ttlSeconds || 600,
+    cookieName: (t.cookie && t.cookie.name) || '__sa_t',
+    sameSite: t.cookie ? t.cookie.sameSite : 'Lax',
+    secure: t.cookie ? t.cookie.secure : true,
+    headerName: (p.attest && p.attest.header) || 'X-SA-Attest',
+    powDifficulty: (p.pow && p.pow.baseDifficulty) || 12,
+    risk: p.risk || undefined,
+    response: p.response || undefined
+  }, opts));
+}
+
 module.exports = {
   generateKeys, signToken, verifyToken, computeServerScore, riskLevel,
-  solvePow, verifyPow, createGuard, decodeAttest, leadingZeros, countLeadingZeroBits
+  solvePow, verifyPow, createGuard, createGuardFromConfig, decodeAttest, leadingZeros, countLeadingZeroBits
 };

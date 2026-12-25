@@ -930,6 +930,27 @@ function buildMeta(em, id, opts) {
   return meta;
 }
 
+function matchesPat(pat, text) {
+  if (!pat || !text) return false;
+  const str = String(pat);
+  if (str.includes('*')) {
+    const re = new RegExp('^' + str.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+    return re.test(text);
+  }
+  return String(text).includes(str);
+}
+
+function fnDisplayName(node) {
+  if (node.id && node.id.name) return node.id.name;
+  return '(anonymous)';
+}
+
+function fnScore(node) {
+  let n = 0;
+  try { t.traverseFast(node, () => { n++; }); } catch (e) { n = 10; }
+  return Math.min(100, Math.round(n * 1.5));
+}
+
 function compileSource(source, opts = {}) {
   const ast = parser.parse(source, {
     sourceType: 'unambiguous',
@@ -949,13 +970,40 @@ function compileSource(source, opts = {}) {
     ClassMethod(p) { candidates.push(p); }
   });
 
+  // selector filter (include / exclude / scoreThreshold / coverage)
+  const sel = opts.selector;
+  let selectedCandidates = candidates;
+  if (sel) {
+    const fileName = opts.fileName || '';
+    const inc = sel.include || [];
+    const exc = sel.exclude || [];
+    const info = candidates.map((p) => {
+      const nm = fnDisplayName(p.node);
+      const sc = fnScore(p.node);
+      const inInclude = inc.length ? inc.some((pat) => matchesPat(pat, nm) || matchesPat(pat, fileName)) : false;
+      const inExclude = exc.some((pat) => matchesPat(pat, nm) || matchesPat(pat, fileName));
+      return { p, nm, sc, inInclude, inExclude };
+    }).filter((x) => !x.inExclude && (!inc.length || x.inInclude));
+    const forced = info.filter((x) => x.inInclude);
+    const normal = info.filter((x) => !x.inInclude);
+    const thr = sel.scoreThreshold || 0;
+    const cov = sel.coverage === undefined ? 1 : sel.coverage;
+    let filtered = normal.filter((x) => x.sc >= thr);
+    filtered.sort((a, b) => b.sc - a.sc);
+    if (cov < 1) {
+      const keep = Math.round(filtered.length * Math.max(0, cov));
+      filtered = filtered.slice(0, keep);
+    }
+    selectedCandidates = forced.concat(filtered).map((x) => x.p);
+  }
+
   const allDefs = [];
   const done = new WeakSet();
   const idRef = { next: opts.startId || 1 };
   const compiledRoots = [];
 
   // Compile inner-most last? We compile each root with recursive closure compilation; mark descendants done as they are emitted.
-  for (const p of candidates) {
+  for (const p of selectedCandidates) {
     if (done.has(p.node)) continue;
     const beforeDefs = allDefs.length;
     try {
