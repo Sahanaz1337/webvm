@@ -11,7 +11,9 @@
   },
   "scripts": {
     "validate": "node bin/sah-pack.js validate",
-    "ui": "node bin/sah-pack.js ui"
+    "ui": "node bin/sah-pack.js ui",
+    "test": "node test/run.js && node test/e2e.js",
+    "test:e2e": "node test/e2e.js"
   },
   "files": [
     "bin",
@@ -19,5 +21,11 @@
     "docs",
     "README.md",
     "LICENSE"
-  ]
+  ],
+  "dependencies": {
+    "@babel/parser": "^7.29.21",
+    "@babel/traverse": "^7.29.20",
+    "@babel/generator": "^7.29.21",
+    "@babel/types": "^7.29.20"
+  }
 }

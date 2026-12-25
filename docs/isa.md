@@ -1,0 +1,82 @@
+# JS ISA v0.1
+
+栈式字节码虚拟机，配局部槽位数组（参数按顺序占前 N 个槽位）。所有函数共享同一解释器运行时 `__sah`；每个函数体替换为 `__sah.exec(id, arguments, this)`。
+
+## 编码格式
+
+- 字节码：一维整数数组（opcode + 内联操作数）。
+- 常量池 `consts`：字符串、数字、对象键名。
+- 加密/掩码：当前用 xorshift32 密钥流对整数逐字 XOR（M3 换 BLAKE3-XOF）。
+- **密钥不落地**：密钥由 `hash32(JSON(consts) + params + name)` 派生，篡改常量池或函数表会改变密钥 → 解出垃圾指令，没有可 patch 的 `if(tampered)`。
+- 异常表：`handlers: [{ start, end, handler, stack }]`，异常时回卷栈并跳入 handler。
+
+## 操作码表
+
+| 值 | 名称 | 操作数 | 说明 |
+|---|---|---|---|
+| 0 | `PUSH_K` | constIdx / slot | 压入常量池常量 K[i] |
+| 1 | `PUSH_UNDEF` | - | 压入 undefined |
+| 2 | `PUSH_NULL` | - | 压入 null |
+| 3 | `PUSH_TRUE` | - | 压入 true |
+| 4 | `PUSH_FALSE` | - | 压入 false |
+| 5 | `LOAD_ARG` | constIdx / slot | 读取槽位 a[i] |
+| 6 | `STORE_ARG` | constIdx / slot | 弹出并写入槽位 |
+| 7 | `LOAD_LOCAL` | constIdx / slot | 读取局部槽位 |
+| 8 | `STORE_LOCAL` | constIdx / slot | 弹出并写入局部槽位 |
+| 9 | `POP` | - | 弹栈 |
+| 10 | `DUP` | - | 复制栈顶 |
+| 11 | `SWAP` | - | 交换栈顶两项 |
+| 12 | `ADD` | - | a+b（含字符串拼接） |
+| 13 | `SUB` | - | a-b |
+| 14 | `MUL` | - | a*b |
+| 15 | `DIV` | - | a/b |
+| 16 | `MOD` | - | a%b |
+| 17 | `POW` | - | Math.pow(a,b) |
+| 18 | `BIT_AND` | - | a & b |
+| 19 | `BIT_OR` | - | a | b |
+| 20 | `BIT_XOR` | - | a ^ b |
+| 21 | `SHL` | - | a << b |
+| 22 | `SHR` | - | a >> b |
+| 23 | `USHR` | - | a >>> b |
+| 24 | `LT` | - | a < b |
+| 25 | `GT` | - | a > b |
+| 26 | `LE` | - | a <= b |
+| 27 | `GE` | - | a >= b |
+| 28 | `EQ` | - | a == b |
+| 29 | `NEQ` | - | a != b |
+| 30 | `SEQ` | - | a === b |
+| 31 | `SNEQ` | - | a !== b |
+| 32 | `IN` | - | a in b |
+| 33 | `INSTANCEOF` | - | a instanceof b |
+| 34 | `NEG` | - | -a |
+| 35 | `NOT` | - | !a |
+| 36 | `BIT_NOT` | - | ~a |
+| 37 | `TYPEOF` | - | typeof a |
+| 38 | `VOID` | - | void a |
+| 39 | `JMP` | target | 无条件跳转 pc=t |
+| 40 | `JMP_IF_FALSE` | target | 弹出条件，假则跳 |
+| 41 | `JMP_IF_TRUE` | target | 弹出条件，真则跳 |
+| 42 | `JMP_IF_NULLISH` | target | 栈顶为 null/undefined 则跳（保留栈顶值） |
+| 43 | `CALL` | argc | f(...args) |
+| 44 | `CALL_METHOD` | argc | obj[k](...args) |
+| 45 | `NEW` | argc | Reflect.construct(C,args) |
+| 46 | `RET` | - | 弹出并返回 |
+| 47 | `GET_PROP` | constIdx / slot | obj[name] |
+| 48 | `SET_PROP` | constIdx / slot | obj[name]=v |
+| 49 | `GET_ELEM` | - | obj[k] |
+| 50 | `SET_ELEM` | - | obj[k]=v |
+| 51 | `NEW_ARRAY` | argc | 弹出 n 个元素组成数组 |
+| 52 | `NEW_OBJECT` | - | 压入 {} |
+| 53 | `OBJECT_SET` | - | obj[k]=v 后把 obj 压回栈顶 |
+| 54 | `THROW` | - | 抛出栈顶异常 |
+| 55 | `AWAIT` | - | 挂起并 yield Promise（恢复后压入结果） |
+| 56 | `LOAD_THIS` | - | 压入 thisArg |
+| 57 | `PUSH_ARGUMENTS` | - | 压入实参数组副本 |
+| 58 | `GET_GLOBAL` | constIdx | 读取全局对象属性 |
+
+## 调用边界（VMP `icCallvm` 思路）
+
+仅虚拟化**通过资格检查**的函数：参数全为简单标识符、无自由变量（闭包捕获的外层变量会跳过）、不含嵌套函数/类/with/解构/展开/switch 等未建模语法。
+未通过资格检查的函数保持原样执行（自动降级），保证兼容性优先。
+
+资格检查在编译器内抛出 `Unsupported` 实现，选择器捕获后跳过该函数。

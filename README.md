@@ -12,19 +12,22 @@ JS 字节码虚拟机虚拟化 + 分块加密壳 + 低请求防爬认证。适�
 
 ## 状态
 
-**v0.1 — 配置与规划地基**
+**v0.2 — 端到端最小可用版本（配置 + 编译器 + VM + 打包 + 检测器 + 协议参考实现）**
 
-- [x] 全量配置（133 个选项全部开放）
-- [x] 三语对照：`ZH_CN` / `TW_ZH` / `Eng`
-- [x] 强度档位：`off / basic / standard / strong / max`
-- [x] 本地配置面板（`sah-pack ui`，仅 127.0.0.1）
-- [x] CLI：`init / validate / plan / ui`
-- [ ] M0：JS 编译器 + 字节码 VM（同步函数）
-- [ ] M1：闭包 / this / 属性访问 / 异常
-- [ ] M2：async/await 续体
-- [ ] M3：硬化层（randISA、BLAKE3 加密、handler 变体/诱饵、nestedVM）
-- [ ] M4：检测器 + 打分 + 响应策略
-- [ ] M5：兼容性语料 + 误报率报告
+| 模块 | 状态 | 位置 |
+|---|---|---|
+| 全量配置 / 三语 i18n / 五档强度 / 本地面板 | ✅ | `root/sahanaz1337/`, `bin/sah-pack.js` |
+| 编译器：函数资格检查、AST → 字节码、密钥按常量池派生、异常表 | ✅ | `src/compiler/index.js` |
+| 运行时：栈式字节码 VM + async 续体（generator 驱动挂起/恢复） | ✅ | `src/runtime/sah-runtime.js` |
+| 打包器：`dist/` → HTML 注入 runtime/guard、JS 虚拟化、SHA-256 清单 | ✅ | `src/packer/index.js` |
+| 检测器：11 项（低/中/高误报分级）+ 本地打分 + 客户端 attest hook | ✅ | `src/runtime/sah-guard.js` |
+| 协议参考实现（Node）：Ed25519 token、服务端重算分、PoW、限流 | ✅ | `src/server/attest.js` |
+| ISA 规范 | ✅ | `docs/isa.md` |
+| JS ISA 随机化 / nestedVM 到运行时 | ⏳ | M3（当前解释器 opcode 映射固定） |
+| BLAKE3-XOF 替换 xorshift 密钥流 | ⏳ | M3 |
+| AST 层混淆叠加（字符串数组/CFF/死代码） | ⏳ | M3 |
+| Vite / Webpack 插件、Rust axum 中间件 | ⏳ | 后续（当前为 CLI 与 Node 参考实现） |
+| 闭包捕获、switch、for-of、生成器、展开/解构的 VM 支持 | ⏳ | M1（当前自动降级为原函数，不破坏语义） |
 
 ---
 
@@ -72,6 +75,14 @@ sah-pack validate
 # 查看解析后的保护计划
 sah-pack plan
 
+# 真正打包：input/dist -> output（虚拟化 JS + 注入 runtime/guard）
+sah-pack build
+# 临时改档位打包（不改配置文件）
+sah-pack build --strength max
+
+# 测试
+npm test
+
 # 打开本地配置面板（滑块选强度 + 全量高级选项）
 sah-pack ui
 ```
@@ -100,7 +111,14 @@ sah-pack ui
 
 ```
 webvm/
-├─ bin/sah-pack.js             CLI（init / validate / plan / ui）
+├─ bin/sah-pack.js             CLI（init / validate / plan / build / ui）
+├─ src/
+│  ├─ compiler/index.js        AST → 字节码编译器 + 资格选择器
+│  ├─ runtime/sah-runtime.js   字节码 VM 运行时（__sah）
+│  ├─ runtime/sah-guard.js     检测器 + 打分 + 客户端 attest
+│  ├─ packer/index.js          dist 打包与 HTML 注入
+│  └─ server/attest.js         Node 参考服务端（Ed25519 / PoW / 限流）
+├─ test/{run.js,e2e.js}        单元 + 端到端测试
 ├─ root/sahanaz1337/           配置与 i18n（唯一真相源）
 │  ├─ sah.config.full.json
 │  ├─ sah.config.schema.json

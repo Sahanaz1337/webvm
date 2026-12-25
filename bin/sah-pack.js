@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { pack } = require('../src/packer');
 
 const ROOT = path.resolve(__dirname, '..');
 const CFG_DIR = path.join(ROOT, 'root', 'sahanaz1337');
@@ -119,7 +120,7 @@ function cmdPlan(args) {
   const so = si !== -1 ? args[si + 1] : undefined;
   const { resolved: r } = resolveConfig(cfgPath, so);
   const detOn = Object.entries(r.detectors.items).filter(([, v]) => v.enabled).map(([k]) => k);
-  console.log('Sahanaz WebVM — plan (v0.1: config + planning only; VM/shell pipeline lands in M0)');
+  console.log('Sahanaz WebVM — plan');
   console.log('  config      : ' + cfgPath);
   console.log('  strength    : ' + r.strength + '  (locale ' + r.locale + ')');
   console.log('  io          : ' + r.input + ' -> ' + r.output + '  [' + r.target.framework + '/' + r.target.mode + ']');
@@ -202,6 +203,24 @@ async function boot(){
 boot();
 </script></body></html>`;
 
+function cmdBuild(args) {
+  const cfgPath = configPathFromArgs(args);
+  const si = args.indexOf('--strength');
+  const so = si !== -1 ? args[si + 1] : undefined;
+  const { resolved } = resolveConfig(cfgPath, so);
+  const base = path.dirname(cfgPath);
+  const input = path.resolve(base, resolved.input);
+  const output = path.resolve(base, resolved.output);
+  const summary = pack({ input, output, config: resolved });
+  console.log(`Sahanaz WebVM build (strength=${resolved.strength})`);
+  console.log(`  input      : ${input}`);
+  console.log(`  output     : ${output}`);
+  console.log(`  files      : ${summary.files} (transformed ${summary.transformed})`);
+  console.log(`  virtualized: ${summary.virtualized} functions`);
+  console.log(`  runtime    : sah-runtime.js${(!resolved.detectors || resolved.detectors.mode !== 'off') ? ' + sah-guard.js' : ''}`);
+  return 0;
+}
+
 function cmdUi(args) {
   const portIdx = args.indexOf('--port');
   const port = portIdx !== -1 ? Number(args[portIdx + 1]) : 7331;
@@ -251,12 +270,13 @@ function cmdUi(args) {
 
 function main() {
   const [cmd, ...args] = process.argv.slice(2);
-  const table = { init: cmdInit, validate: cmdValidate, plan: cmdPlan, ui: cmdUi };
+  const table = { init: cmdInit, validate: cmdValidate, plan: cmdPlan, build: cmdBuild, ui: cmdUi };
   if (!table[cmd]) {
     console.log('sah-pack — Sahanaz WebVM CLI (v0.1)');
     console.log('  init                 create ./sah.config.json from the full config');
     console.log('  validate             validate config against schema');
     console.log('  plan [--strength x]  print resolved protection plan (config stage)');
+    console.log('  build [--strength x] pack input dir into output dir (VM + runtime + guard)');
     console.log('  ui [--port 7331]     local config panel (127.0.0.1 only)');
     return 0;
   }
