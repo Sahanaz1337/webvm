@@ -13,6 +13,8 @@
 - 异常表：`handlers: [{ start, end, handler, stack }]`，异常时回卷栈并跳入 handler。
 - 合格函数类型：`FunctionDeclaration` / `FunctionExpression` / `ArrowFunctionExpression` / `ObjectMethod` / `ClassMethod`。
 - 新增指令（序号 59–63）：`CLOSURE`（59，操作数 fnId/count 后接 (kind,index) 对，kind 0=父局部槽 cell，1=父 upvalue cell）、`UPVAL_LOAD`（60）、`UPVAL_STORE`（61）、`FOR_START`（62，kind 0=for-of，1=for-in）、`FOR_STEP`（63，iterSlot/valueSlot）。
+- 序号 64–68：`JMP_IF_NOT_UNDEF`（64，栈顶非 undefined 则跳，支持 `a = 默认` 仅在 undefined 生效）、`REST_ARGS`（65，从 arguments 取第 k 个起切出数组）、`SLICE_FROM`（66，从数组第 k 项切片，用于解构 rest）、`YIELD`（67，向调用者产出值并接收下次 next(v) 输入）、`YIELD_STAR`（68，委托迭代器）。
+- **生成器协议**：`fn.isGenerator` 时 `exec` 返回由内部 generator 驱动器包装的迭代器，完整支持 `.next(v)` / `.throw(e)` / `.return()` / 可迭代协议；包装器外层用 `return yield* __sah.exec(...)` 原生代理所有迭代器方法。
 - 闭包通过**共享 cell 对象** `{v}` 实现跨层读写（父函数捕获槽位自动装箱为 cell，`cellSlots` 在帧初始化时包装）；wrapper 把最外层自由变量以 `{v: name}` 单元数组传入（第 4 个参数）。因此共享闭包、计数器、自引用递归、多层嵌套捕获均可进 VM。
 - **nestedVM（真正的 VM-in-VM）**：对满足内层子集（纯数值/控制流、无 upvalue、同步）的函数，编译出独立的 mini 字节码（三字段定长指令 `op, a, b`），运行时由外层字节码 VM 执行 **mini 解释器自身的字节码**（`sahMiniVM` 也被编译成字节码并注册），再由内层 mini 解释器执行目标 mini 字节码——两层解释器都是运行时解释执行，不是简单封装调用。
 

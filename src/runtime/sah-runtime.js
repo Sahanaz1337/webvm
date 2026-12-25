@@ -21,7 +21,8 @@
     NEW_ARRAY: 51, NEW_OBJECT: 52, OBJECT_SET: 53,
     THROW: 54, AWAIT: 55, LOAD_THIS: 56, PUSH_ARGUMENTS: 57,
     GET_GLOBAL: 58, CLOSURE: 59, UPVAL_LOAD: 60, UPVAL_STORE: 61,
-    FOR_START: 62, FOR_STEP: 63
+    FOR_START: 62, FOR_STEP: 63,
+    JMP_IF_NOT_UNDEF: 64, REST_ARGS: 65, SLICE_FROM: 66, YIELD: 67, YIELD_STAR: 68
   };
 
   var G = (typeof globalThis !== 'undefined') ? globalThis : root;
@@ -218,6 +219,25 @@
               val = yield val; // suspend; driver resumes with resolved value
               push(val);
               break;
+            case OPS.JMP_IF_NOT_UNDEF: a = code[pc++]; if (stack[sp - 1] !== undefined) pc = a; break;
+            case OPS.REST_ARGS: push(Array.prototype.slice.call(args || [], code[pc++])); break;
+            case OPS.SLICE_FROM: obj = pop(); push(Array.prototype.slice.call(obj || [], code[pc++])); break;
+            case OPS.YIELD:
+              val = pop();
+              val = yield { __sahYield: val };
+              push(val);
+              break;
+            case OPS.YIELD_STAR: {
+              obj = pop();
+              var it = obj[Symbol.iterator]();
+              var sent = undefined;
+              while (true) {
+                var step = it.next(sent);
+                if (step.done) { push(step.value); break; }
+                sent = yield { __sahYield: step.value };
+              }
+              break;
+            }
             case OPS.LOAD_THIS: push(thisArg); break;
             case OPS.PUSH_ARGUMENTS: push(Array.prototype.slice.call(args || [])); break;
             case OPS.GET_GLOBAL:
@@ -280,6 +300,25 @@
     };
   }
 
+  // Drive VM inner generator with a JS generator to provide full iterator protocol (next/throw/return + yield*)
+  function* driveGenIterator(gen) {
+    var input;
+    var mode = 'next';
+    while (true) {
+      var r;
+      if (mode === 'throw') { mode = 'next'; r = gen.throw(input); }
+      else { r = gen.next(input); }
+      if (r.done) return r.value;
+      try {
+        input = yield r.value.__sahYield;
+        mode = 'next';
+      } catch (e) {
+        input = e;
+        mode = 'throw';
+      }
+    }
+  }
+
   function runNested(fn, args, thisArg) {
     if (miniVmId === null) throw new Error('SAH: nested VM interpreter not registered');
     var argArr = Array.prototype.slice.call(args || []);
@@ -289,8 +328,9 @@
   function exec(id, args, thisArg, upcells) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
-    if (fn.nested && !fn.isAsync) return runNested(fn, args, thisArg);
+    if (fn.nested && !fn.isAsync && !fn.isGenerator) return runNested(fn, args, thisArg);
     var gen = run(fn, args, thisArg, upcells);
+    if (fn.isGenerator) return driveGenIterator(gen);
     if (!fn.isAsync) {
       var r = gen.next();
       if (!r.done) throw new Error('SAH: sync function yielded');

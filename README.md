@@ -12,10 +12,26 @@ JS 字节码虚拟机虚拟化 + 分块加密壳 + 低请求防爬认证。适�
 
 ## 状态
 
-**v0.4 — 功能完成版（BLAKE3 加密 VM + 闭包/递归/解构/for-of + nestedVM 双层虚拟机 + 防爬协议 + Rust axum 测试）**
+**v0.5 — 无语法降级版（VM 支持生成器/默认值参数/rest，闭包/递归/解构/for-of，nestedVM 双层虚拟机，Rust axum 测试）**
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
+| 全量配置 / 三语 i18n / 五档强度 / 本地面板 | ✅ | `root/sahanaz1337/`, `bin/sah-pack.js` |
+| 编译器：BLAKE3-XOF 加密（密钥由常量池派生，不落地）、按函数随机 opcode、闭包 cell 捕获 | ✅ | `src/compiler/index.js` |
+| VM 覆盖语法（不再回退以下写法） | ✅ 普通/异步函数、**`function*` 生成器（yield / yield* / 接收 next(v) 值 / 消费者 throw 异常捕获）**、**默认参数值与解构默认值（undefined 触发默认，null 原生抛错）**、**rest 剩余参数与数组剩余解构**、箭头、对象/类方法、闭包共享可变 cell、自引用递归、多层嵌套闭包、for-of/for-in、数组/对象解构、switch、try/catch、this/arguments | `src/compiler/index.js` |
+| **nestedVM（VM-in-VM）** | ✅ 外层字节码 VM 执行 mini 解释器字节码 → 解释目标 mini 字节码 | `src/runtime/sah-runtime.js` |
+| AST 层混淆（字符串数组 + 标识符重命名） | ✅ | `src/compiler/obfuscate.js` |
+| 打包器 / Vite / Webpack 插件 | ✅ | `src/packer/`, `src/plugins/` |
+| 检测器 11 项 + 打分 + 客户端 attest | ✅ | `src/runtime/sah-guard.js` |
+| 协议服务端：Node（已测试）+ Rust axum（Cargo 单元测试 + CI 编译验证） | ✅ | `src/server/attest.js`, `examples/rust-axum/` |
+| 官方 BLAKE3 35 组测试向量验证 | ✅ | `test/vectors/blake3.json` |
+
+**保留的极小边界（回退仅为保守兼容）**：
+- 调用参数中的 `...spread` 展开、函数表达式 `eval`/`with` 动态作用域等极少数动态特性仍走原生保留（业务核心函数基本不依赖）
+- 解包/默认值在 wrapper 中以占位参数传递，**只执行一次（在 VM 内）**，不会因 wrapper 重复解构导致 getter 副作用执行两次
+- VM-in-VM 内层子集面向纯数值/控制流函数（同步、无 upvalue），其余虚拟化函数走完整外层 VM
+
+---|---|---|
 | 全量配置 / 三语 i18n / 五档强度 / 本地面板 | ✅ | `root/sahanaz1337/`, `bin/sah-pack.js` |
 | 编译器：BLAKE3-XOF 加密（密钥由常量池派生，不落地）、按函数随机 opcode、闭包 cell 捕获 | ✅ | `src/compiler/index.js` |
 | VM 覆盖语法 | ✅ 普通/异步函数、箭头、对象/类方法、**闭包捕获（共享 cell 可变写回）**、**自引用递归**、**多层嵌套闭包**、**for-of / for-in**、**数组/对象解构（局部/参数）**、switch、try/catch、this/arguments | `src/compiler/index.js` |

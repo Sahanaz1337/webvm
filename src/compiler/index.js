@@ -19,7 +19,7 @@ const BIN = {
   in: OPS.IN, instanceof: OPS.INSTANCEOF
 };
 
-const NUM_OPCODES = 64;
+const NUM_OPCODES = 72;
 
 function blake3Mask(plain, meta) {
   const keyMaterial = JSON.stringify(meta.consts) + '|' + (meta.params || []).join(',') + '|' + (meta.name || '');
@@ -296,17 +296,27 @@ class Emitter {
   collectPatternNames(pat, cb) {
     if (pat.type === 'Identifier') cb(pat.name);
     else if (pat.type === 'ArrayPattern') {
-      for (const e of pat.elements) { if (!e || e.type === 'RestElement') fail('rest/hole pattern'); this.collectPatternNames(e, cb); }
+      for (const e of pat.elements) { if (!e) continue; this.collectPatternNames(e.type === 'AssignmentPattern' ? e.left : e, cb); }
     } else if (pat.type === 'ObjectPattern') {
       for (const pr of pat.properties) {
         if (pr.type !== 'ObjectProperty') fail('object rest');
-        if (pr.value.type === 'AssignmentPattern') fail('default pattern');
-        this.collectPatternNames(pr.value, cb);
+        this.collectPatternNames(pr.value.type === 'AssignmentPattern' ? pr.value.left : pr.value, cb);
       }
     } else fail('pattern ' + pat.type);
   }
 
   unpackPattern(pat, sourceSlot) {
+    if (pat.type === 'AssignmentPattern') {
+      const dst = this.declare('__defv' + this.slotCount, 'var');
+      this.op(OPS.LOAD_LOCAL, sourceSlot);
+      const jKeep = this.emitJump(OPS.JMP_IF_NOT_UNDEF);
+      this.op(OPS.POP);
+      this.expr(pat.right);
+      this.patch(jKeep, this.here());
+      this.op(OPS.STORE_LOCAL, dst);
+      this.unpackPattern(pat.left, dst);
+      return;
+    }
     if (pat.type === 'Identifier') {
       this.op(OPS.LOAD_LOCAL, sourceSlot);
       this.op(OPS.STORE_LOCAL, this.slots.get(pat.name));
@@ -315,7 +325,15 @@ class Emitter {
     if (pat.type === 'ArrayPattern') {
       for (let i = 0; i < pat.elements.length; i++) {
         const e = pat.elements[i];
-        if (!e || e.type === 'RestElement') fail('rest pattern');
+        if (!e) continue;
+        if (e.type === 'RestElement') {
+          if (e.argument.type !== 'Identifier') fail('rest pattern target');
+          const rslot = this.slots.get(e.argument.name);
+          this.op(OPS.LOAD_LOCAL, sourceSlot);
+          this.op(OPS.SLICE_FROM, i);
+          this.op(OPS.STORE_LOCAL, rslot);
+          continue;
+        }
         const eslot = this.declare('__ptmp' + i + '_' + this.slotCount, 'var');
         this.op(OPS.LOAD_LOCAL, sourceSlot);
         this.op(OPS.PUSH_K, this.addConst(i));
@@ -345,15 +363,32 @@ class Emitter {
 
   prepare() {
     const node = this.node;
-    if (node.generator) fail('generator');
 
     for (let pi = 0; pi < node.params.length; pi++) {
       const p = node.params[pi];
       if (p.type === 'Identifier') this.declare(p.name, 'param');
-      else {
+      else if (p.type === 'RestElement') {
+        if (p.argument.type !== 'Identifier') fail('rest param pattern');
+        if (this.slotCount <= pi) this.slotCount = pi + 1;
+        this.slots.set(p.argument.name, pi);
+        if (this.slotCount <= pi) this.slotCount = pi + 1;
+        this.paramUnpack.push({ rest: p.argument.name, tmp: pi, restIndex: pi });
+      } else if (p.type === 'AssignmentPattern') {
+        const defExpr = p.right;
+        const inner = p.left;
+        if (this.slotCount <= pi) this.slotCount = pi + 1;
+        if (inner.type === 'Identifier') {
+          this.slots.set(inner.name, pi);
+        } else {
+          this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
+          this.collectPatternNames(inner, (nm) => this.declare(nm, 'let'));
+        }
+        if (inner.type === 'Identifier') this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
+      } else {
         if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') fail('param type');
         if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.paramUnpack.push({ pattern: p, tmp: pi });
+        this.collectPatternNames(p, (nm) => this.declare(nm, 'let'));
       }
     }
 
@@ -389,7 +424,18 @@ class Emitter {
 
   compile() {
     this.prepare();
-    for (const u of this.paramUnpack) this.unpackPattern(u.pattern, u.tmp);
+    for (const u of this.paramUnpack) {
+      if (u.rest) { this.op(OPS.REST_ARGS, u.restIndex); this.op(OPS.STORE_LOCAL, u.tmp); }
+      else if (u.defaultNode) {
+        this.op(OPS.LOAD_LOCAL, u.tmp);
+        const jKeep = this.emitJump(OPS.JMP_IF_NOT_UNDEF);
+        this.op(OPS.POP);
+        this.expr(u.defaultNode);
+        this.patch(jKeep, this.here());
+        this.op(OPS.STORE_LOCAL, u.tmp);
+        this.unpackPattern(u.pattern, u.tmp);
+      } else this.unpackPattern(u.pattern, u.tmp);
+    }
     const body = this.node.body;
     if (body.type === 'BlockStatement') {
       for (const st of body.body) this.stmt(st);
@@ -834,6 +880,10 @@ class Emitter {
           if (i < node.expressions.length - 1) this.op(OPS.POP);
         }
         break;
+      case 'YieldExpression':
+        if (node.delegate) { if (node.argument) this.expr(node.argument); else this.op(OPS.PUSH_UNDEF); this.op(OPS.YIELD_STAR); }
+        else { if (node.argument) this.expr(node.argument); else this.op(OPS.PUSH_UNDEF); this.op(OPS.YIELD); }
+        break;
       case 'AwaitExpression':
         this.expr(node.argument);
         this.op(OPS.AWAIT);
@@ -850,6 +900,7 @@ function buildMeta(em, id, opts) {
     name: (em.node.id && em.node.id.name) || (em.parent ? 'closure' : em.node.type),
     params: em.node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
     isAsync: !!em.node.async,
+    isGenerator: !!em.node.generator,
     slots: em.slotCount,
     consts: em.consts,
     handlers: em.handlers,
@@ -866,7 +917,7 @@ function buildMeta(em, id, opts) {
   }
   meta.code = blake3Mask(finalCode, meta);
 
-  if (opts.nestedVM && !meta.isAsync && em.upNames.length === 0) {
+  if (opts.nestedVM && !meta.isAsync && !meta.isGenerator && em.upNames.length === 0) {
     try {
       const mini = new MiniEmitter(em.node).run();
       meta.nested = { code: mini.code, consts: mini.consts };
@@ -938,16 +989,20 @@ function compileSource(source, opts = {}) {
     const node = item.node;
     const em = item.em;
     const meta = item.meta;
-    const argsExpr = node.type === 'ArrowFunctionExpression'
-      ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
-      : t.identifier('arguments');
+    // Strip pattern/default params from wrapper so destructuring/defaults run once (inside VM)
+    node.params = node.params.map((_, i) => t.identifier('__warg' + i));
     const upCells = t.arrayExpression(em.upNames.map((nm) =>
       t.objectExpression([t.objectProperty(t.identifier('v'), t.identifier(nm))])
     ));
+    const argsExpr = node.type === 'ArrowFunctionExpression'
+      ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
+      : t.identifier('arguments');
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
       t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
     ]);
-    node.body = t.blockStatement([t.returnStatement(execCall)]);
+    node.body = t.blockStatement([
+      t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
+    ]);
   }
 
   const out = generate(ast, { comments: true }, source);
