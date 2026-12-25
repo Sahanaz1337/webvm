@@ -1,0 +1,118 @@
+# WebVM — Sahanaz WebVM
+
+**通用前端加壳器 / Universal front-end protector.**
+
+JS 字节码虚拟机虚拟化 + 分块加密壳 + 低请求防爬认证。适用于任意构建产物：纯 HTML、Vue、React、Vite / Webpack / Rollup / esbuild。
+
+> 定位：把低中配自动化分析与爬虫直接挡在门外，把高配对手的成本抬到专业工时级别。不是"不可绕过"的承诺。
+>
+> 许可：**CC0-1.0**（公有领域，随便用、随便改、不用署名）。
+
+---
+
+## 状态
+
+**v0.1 — 配置与规划地基**
+
+- [x] 全量配置（133 个选项全部开放）
+- [x] 三语对照：`ZH_CN` / `TW_ZH` / `Eng`
+- [x] 强度档位：`off / basic / standard / strong / max`
+- [x] 本地配置面板（`sah-pack ui`，仅 127.0.0.1）
+- [x] CLI：`init / validate / plan / ui`
+- [ ] M0：JS 编译器 + 字节码 VM（同步函数）
+- [ ] M1：闭包 / this / 属性访问 / 异常
+- [ ] M2：async/await 续体
+- [ ] M3：硬化层（randISA、BLAKE3 加密、handler 变体/诱饵、nestedVM）
+- [ ] M4：检测器 + 打分 + 响应策略
+- [ ] M5：兼容性语料 + 误报率报告
+
+---
+
+## 设计骨架
+
+```
+编译期（CLI / Vite / Webpack）
+  AST → 作用域分析 → 函数选择器 → IR → 槽位分配 → 字节码
+      → 硬化（随机 opcode / handler 变体 / 诱饵 / 分段加密）
+      → 函数体替换为 __vm_enter(fnId, ...) → loader stub + 加密 chunk
+
+运行期
+  loader stub 解密 → 完整性自检 → 检测器本地打分
+      → 首次请求顺带 X-SA-Attest（整个会话只带一次）
+      → 服务端签发 Ed25519 token → 后续请求 0 额外请求
+      → 高风险才触发 PoW 挑战（1 次）
+```
+
+**请求预算**：正常用户额外请求 = 0，全生命周期按会话计费，不轮询、不心跳、不逐事件上报。
+
+---
+
+## 配置
+
+所有配置文件位于 `root/sahanaz1337/`：
+
+| 文件 | 用途 |
+|---|---|
+| `sah.config.full.json` | 全量配置模板：133 个选项显式写出 + 默认值 |
+| `sah.config.schema.json` | 选项定义：路径 / 类型 / 默认值 / 枚举 / 范围 |
+| `sah.profiles.json` | 五档强度映射（`off` ~ `max`） |
+| `i18n/ZH_CN.json` | 简体中文标签与枚举对照 |
+| `i18n/TW_ZH.json` | 繁体中文标签与枚举对照 |
+| `i18n/Eng.json` | 英文标签与枚举对照 |
+
+### 使用
+
+```bash
+# 生成项目配置（从全量模板复制）
+sah-pack init
+
+# 校验
+sah-pack validate
+
+# 查看解析后的保护计划
+sah-pack plan
+
+# 打开本地配置面板（滑块选强度 + 全量高级选项）
+sah-pack ui
+```
+
+配置文件只有一个必填字段：
+
+```json
+{ "strength": "standard" }
+```
+
+其余选项全部开放，显式写出的值覆盖档位推导；`overrides` 可做点路径级覆盖。
+
+### 强度档位
+
+| 档位 | VM 覆盖 | 混淆 | 检测器 | 壳/加密 | 误报 |
+|---|---|---|---|---|---|
+| `off` | 无 | 无 | 无 | 无 | 无 |
+| `basic` | 仅核心 | 字符串数组 + 重命名 | 低误报 | 压缩 + 基础完整性 | 极低 |
+| `standard` | 核心 + 敏感 | + 控制流平坦化 + 死代码 | 低 + 中误报 | + chunk 加密 + loader | 低 |
+| `strong` | 大部分业务 | + nestedVM | + 行为熵 | + 多态 stub + 无检查点完整性 | 中 |
+| `max` | 除胶水层全覆盖 | 全开 | 全开（含高误报） | 全开 + 每构建多态 | 中–高 |
+
+---
+
+## 仓库结构
+
+```
+webvm/
+├─ bin/sah-pack.js             CLI（init / validate / plan / ui）
+├─ root/sahanaz1337/           配置与 i18n（唯一真相源）
+│  ├─ sah.config.full.json
+│  ├─ sah.config.schema.json
+│  ├─ sah.profiles.json
+│  └─ i18n/{ZH_CN,TW_ZH,Eng}.json
+├─ docs/architecture.md        架构与协议设计
+├─ LICENSE                     CC0-1.0
+└─ package.json
+```
+
+---
+
+## 下一步
+
+M0 的 JS ISA 表与编译器骨架。设计参考：xollvm 的 VM pass（fetch-decode-execute、随机 opcode、handler 变体、nestedVM）与 VMP 的保护编排（选择性虚拟化、调用边界、运行时自检）。

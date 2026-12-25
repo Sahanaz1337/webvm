@@ -1,0 +1,852 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sahanaz WebVM Configuration",
+  "version": "1.0.0",
+  "description": "All options are open. strength is a convenience preset; any explicit option overrides it.",
+  "options": [
+    {
+      "path": "version",
+      "type": "string",
+      "default": "1.0.0"
+    },
+    {
+      "path": "locale",
+      "type": "enum",
+      "default": "ZH_CN",
+      "enum": [
+        "ZH_CN",
+        "TW_ZH",
+        "Eng"
+      ]
+    },
+    {
+      "path": "strength",
+      "type": "enum",
+      "default": "standard",
+      "enum": [
+        "off",
+        "basic",
+        "standard",
+        "strong",
+        "max"
+      ]
+    },
+    {
+      "path": "input",
+      "type": "string",
+      "default": "dist"
+    },
+    {
+      "path": "output",
+      "type": "string",
+      "default": "dist-protected"
+    },
+    {
+      "path": "target.framework",
+      "type": "enum",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "vue",
+        "react",
+        "vanilla"
+      ]
+    },
+    {
+      "path": "target.mode",
+      "type": "enum",
+      "default": "cli",
+      "enum": [
+        "cli",
+        "vite",
+        "webpack"
+      ]
+    },
+    {
+      "path": "shell.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.chunkEncryption.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.chunkEncryption.algorithm",
+      "type": "enum",
+      "default": "blake3-xof",
+      "enum": [
+        "blake3-xof",
+        "aes-256-gcm",
+        "xor"
+      ]
+    },
+    {
+      "path": "shell.chunkEncryption.keyDerivation",
+      "type": "enum",
+      "default": "payload-hash",
+      "enum": [
+        "payload-hash",
+        "static"
+      ]
+    },
+    {
+      "path": "shell.chunkEncryption.segmentSize",
+      "type": "number",
+      "default": 4096
+    },
+    {
+      "path": "shell.chunkEncryption.rotatePerChunk",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.loaderStub.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.loaderStub.inline",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "shell.loaderStub.polymorphicPerBuild",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.loaderStub.minify",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.integrity.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.integrity.mode",
+      "type": "enum",
+      "default": "key-rebuild",
+      "enum": [
+        "key-rebuild",
+        "checkpoint"
+      ]
+    },
+    {
+      "path": "shell.integrity.blockSize",
+      "type": "number",
+      "default": 4096
+    },
+    {
+      "path": "shell.nestedVm.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "shell.nestedVm.functions",
+      "type": "array",
+      "default": []
+    },
+    {
+      "path": "shell.csp.mode",
+      "type": "enum",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "strict",
+        "relaxed"
+      ]
+    },
+    {
+      "path": "vm.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.coverage",
+      "type": "number",
+      "default": 0.7
+    },
+    {
+      "path": "vm.scoreThreshold",
+      "type": "number",
+      "default": 50
+    },
+    {
+      "path": "vm.include",
+      "type": "array",
+      "default": []
+    },
+    {
+      "path": "vm.exclude",
+      "type": "array",
+      "default": []
+    },
+    {
+      "path": "vm.nested.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.nested.threshold",
+      "type": "number",
+      "default": 80
+    },
+    {
+      "path": "vm.isa.opcodeRandomization",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.isa.enginePoolSize",
+      "type": "number",
+      "default": 4
+    },
+    {
+      "path": "vm.isa.metamorphic",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.isa.handlerVariants",
+      "type": "number",
+      "default": 4
+    },
+    {
+      "path": "vm.isa.handlerDecoys",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.isa.threadedDispatch",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.isa.keyedDispatch",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.isa.superOps",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "vm.registers.indexXor",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.registers.valueXor",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.bytecodeEncryption.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.bytecodeEncryption.algorithm",
+      "type": "enum",
+      "default": "blake3-xof",
+      "enum": [
+        "blake3-xof",
+        "aes-128-ctr"
+      ]
+    },
+    {
+      "path": "vm.bytecodeEncryption.segmentSize",
+      "type": "number",
+      "default": 1024
+    },
+    {
+      "path": "vm.async.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.exceptions.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "vm.antiDebugTiming.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "ast.stringArray.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "ast.stringArray.encoding",
+      "type": "enum",
+      "default": "blake3-xof",
+      "enum": [
+        "blake3-xof",
+        "base64",
+        "rc4"
+      ]
+    },
+    {
+      "path": "ast.stringArray.threshold",
+      "type": "number",
+      "default": 3
+    },
+    {
+      "path": "ast.controlFlowFlattening.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "ast.controlFlowFlattening.threshold",
+      "type": "number",
+      "default": 0.75
+    },
+    {
+      "path": "ast.deadCode.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "ast.deadCode.rate",
+      "type": "number",
+      "default": 0.2
+    },
+    {
+      "path": "ast.identifierRenaming.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "ast.identifierRenaming.generator",
+      "type": "enum",
+      "default": "hex",
+      "enum": [
+        "hex",
+        "base54"
+      ]
+    },
+    {
+      "path": "ast.selfDefending.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "ast.sourceMap",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "detectors.mode",
+      "type": "enum",
+      "default": "score",
+      "enum": [
+        "score",
+        "block",
+        "off"
+      ]
+    },
+    {
+      "path": "detectors.sampleIntervalMs",
+      "type": "number",
+      "default": 50
+    },
+    {
+      "path": "detectors.items.webdriver.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.webdriver.weight",
+      "type": "integer",
+      "default": 30,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.webdriver.tier",
+      "type": "enum",
+      "default": "low",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.headlessUA.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.headlessUA.weight",
+      "type": "integer",
+      "default": 30,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.headlessUA.tier",
+      "type": "enum",
+      "default": "low",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.plugins.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.plugins.weight",
+      "type": "integer",
+      "default": 10,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.plugins.tier",
+      "type": "enum",
+      "default": "low",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.isTrusted.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.isTrusted.weight",
+      "type": "integer",
+      "default": 15,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.isTrusted.tier",
+      "type": "enum",
+      "default": "low",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.envConsistency.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.envConsistency.weight",
+      "type": "integer",
+      "default": 20,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.envConsistency.tier",
+      "type": "enum",
+      "default": "low",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.cdp.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.cdp.weight",
+      "type": "integer",
+      "default": 35,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.cdp.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.stealthOverride.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.stealthOverride.weight",
+      "type": "integer",
+      "default": 25,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.stealthOverride.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.behaviorEntropy.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.behaviorEntropy.weight",
+      "type": "integer",
+      "default": 25,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.behaviorEntropy.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.devtools.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "detectors.items.devtools.weight",
+      "type": "integer",
+      "default": 40,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.devtools.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.debuggerTiming.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "detectors.items.debuggerTiming.weight",
+      "type": "integer",
+      "default": 30,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.debuggerTiming.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.stackCheck.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "detectors.items.stackCheck.weight",
+      "type": "integer",
+      "default": 20,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "path": "detectors.items.stackCheck.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "protocol.token.ttlSeconds",
+      "type": "number",
+      "default": 600
+    },
+    {
+      "path": "protocol.token.refresh",
+      "type": "enum",
+      "default": "response-header",
+      "enum": [
+        "response-header",
+        "none"
+      ]
+    },
+    {
+      "path": "protocol.token.bind.fingerprint",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.token.bind.ua",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.token.bind.ipPrefix",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "protocol.token.algorithm",
+      "type": "enum",
+      "default": "ed25519",
+      "enum": [
+        "ed25519"
+      ]
+    },
+    {
+      "path": "protocol.token.cookie.name",
+      "type": "string",
+      "default": "__sa_t"
+    },
+    {
+      "path": "protocol.token.cookie.httpOnly",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.token.cookie.secure",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.token.cookie.sameSite",
+      "type": "enum",
+      "default": "Lax",
+      "enum": [
+        "Lax",
+        "Strict",
+        "None"
+      ]
+    },
+    {
+      "path": "protocol.attest.header",
+      "type": "string",
+      "default": "X-SA-Attest"
+    },
+    {
+      "path": "protocol.attest.maxBytes",
+      "type": "number",
+      "default": 2048
+    },
+    {
+      "path": "protocol.attest.singleFlight",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.fingerprintHeader.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.fingerprintHeader.name",
+      "type": "string",
+      "default": "X-SA-Fp"
+    },
+    {
+      "path": "protocol.pow.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.pow.algorithm",
+      "type": "enum",
+      "default": "blake3",
+      "enum": [
+        "blake3"
+      ]
+    },
+    {
+      "path": "protocol.pow.adaptive",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.pow.baseDifficulty",
+      "type": "number",
+      "default": 18
+    },
+    {
+      "path": "protocol.pow.maxDifficulty",
+      "type": "number",
+      "default": 24
+    },
+    {
+      "path": "protocol.pow.nonceHmac",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.challenge.status",
+      "type": "number",
+      "default": 428
+    },
+    {
+      "path": "protocol.serverScore.recompute",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "protocol.serverScore.trustClientScore",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "protocol.risk.low",
+      "type": "number",
+      "default": 30
+    },
+    {
+      "path": "protocol.risk.medium",
+      "type": "number",
+      "default": 60
+    },
+    {
+      "path": "protocol.risk.high",
+      "type": "number",
+      "default": 80
+    },
+    {
+      "path": "protocol.risk.critical",
+      "type": "number",
+      "default": 95
+    },
+    {
+      "path": "protocol.response.low",
+      "type": "enum",
+      "default": "allow",
+      "enum": [
+        "allow",
+        "challenge",
+        "decoy",
+        "deny"
+      ]
+    },
+    {
+      "path": "protocol.response.medium",
+      "type": "enum",
+      "default": "challenge",
+      "enum": [
+        "allow",
+        "challenge",
+        "decoy",
+        "deny"
+      ]
+    },
+    {
+      "path": "protocol.response.high",
+      "type": "enum",
+      "default": "decoy",
+      "enum": [
+        "allow",
+        "challenge",
+        "decoy",
+        "deny"
+      ]
+    },
+    {
+      "path": "protocol.response.critical",
+      "type": "enum",
+      "default": "deny",
+      "enum": [
+        "allow",
+        "challenge",
+        "decoy",
+        "deny"
+      ]
+    },
+    {
+      "path": "server.verify.stateless",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "server.rateLimit.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "server.rateLimit.perTokenPerMinute",
+      "type": "number",
+      "default": 120
+    },
+    {
+      "path": "server.rateLimit.perIpPerMinute",
+      "type": "number",
+      "default": 60
+    },
+    {
+      "path": "server.edgeFingerprint.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "server.decoy.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "runtime.requestBudget",
+      "type": "enum",
+      "default": "session",
+      "enum": [
+        "session",
+        "request"
+      ]
+    },
+    {
+      "path": "runtime.beacon.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "overrides",
+      "type": "object",
+      "default": {}
+    }
+  ]
+}

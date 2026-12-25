@@ -1,0 +1,153 @@
+{
+  "$schema": "./sah.config.schema.json",
+  "version": "1.0.0",
+  "locale": "ZH_CN",
+  "strength": "standard",
+  "input": "dist",
+  "output": "dist-protected",
+  "target": {
+    "framework": "auto",
+    "mode": "cli"
+  },
+  "shell": {
+    "enabled": true,
+    "chunkEncryption": {
+      "enabled": true,
+      "algorithm": "blake3-xof",
+      "keyDerivation": "payload-hash",
+      "segmentSize": 4096,
+      "rotatePerChunk": true
+    },
+    "loaderStub": {
+      "enabled": true,
+      "inline": false,
+      "polymorphicPerBuild": true,
+      "minify": true
+    },
+    "integrity": {
+      "enabled": true,
+      "mode": "key-rebuild",
+      "blockSize": 4096
+    },
+    "nestedVm": {
+      "enabled": true,
+      "functions": []
+    },
+    "csp": {
+      "mode": "auto"
+    }
+  },
+  "vm": {
+    "enabled": true,
+    "coverage": 0.7,
+    "scoreThreshold": 50,
+    "include": [],
+    "exclude": [],
+    "nested": {
+      "enabled": true,
+      "threshold": 80
+    },
+    "isa": {
+      "opcodeRandomization": true,
+      "enginePoolSize": 4,
+      "metamorphic": true,
+      "handlerVariants": 4,
+      "handlerDecoys": true,
+      "threadedDispatch": true,
+      "keyedDispatch": true,
+      "superOps": false
+    },
+    "registers": {
+      "indexXor": true,
+      "valueXor": true
+    },
+    "bytecodeEncryption": {
+      "enabled": true,
+      "algorithm": "blake3-xof",
+      "segmentSize": 1024
+    },
+    "async": {
+      "enabled": true
+    },
+    "exceptions": {
+      "enabled": true
+    },
+    "antiDebugTiming": {
+      "enabled": false
+    }
+  },
+  "ast": {
+    "stringArray": {
+      "enabled": true,
+      "encoding": "blake3-xof",
+      "threshold": 3
+    },
+    "controlFlowFlattening": {
+      "enabled": true,
+      "threshold": 0.75
+    },
+    "deadCode": {
+      "enabled": true,
+      "rate": 0.2
+    },
+    "identifierRenaming": {
+      "enabled": true,
+      "generator": "hex"
+    },
+    "selfDefending": {
+      "enabled": true
+    },
+    "sourceMap": false
+  },
+  "detectors": {
+    "mode": "score",
+    "sampleIntervalMs": 50,
+    "items": {
+      "webdriver": { "enabled": true, "weight": 30, "tier": "low" },
+      "headlessUA": { "enabled": true, "weight": 30, "tier": "low" },
+      "plugins": { "enabled": true, "weight": 10, "tier": "low" },
+      "isTrusted": { "enabled": true, "weight": 15, "tier": "low" },
+      "envConsistency": { "enabled": true, "weight": 20, "tier": "low" },
+      "cdp": { "enabled": true, "weight": 35, "tier": "mid" },
+      "stealthOverride": { "enabled": true, "weight": 25, "tier": "mid" },
+      "behaviorEntropy": { "enabled": true, "weight": 25, "tier": "mid" },
+      "devtools": { "enabled": false, "weight": 40, "tier": "high" },
+      "debuggerTiming": { "enabled": false, "weight": 30, "tier": "high" },
+      "stackCheck": { "enabled": false, "weight": 20, "tier": "high" }
+    }
+  },
+  "protocol": {
+    "token": {
+      "ttlSeconds": 600,
+      "refresh": "response-header",
+      "bind": { "fingerprint": true, "ua": true, "ipPrefix": false },
+      "algorithm": "ed25519",
+      "cookie": { "name": "__sa_t", "httpOnly": true, "secure": true, "sameSite": "Lax" }
+    },
+    "attest": { "header": "X-SA-Attest", "maxBytes": 2048, "singleFlight": true },
+    "fingerprintHeader": { "enabled": true, "name": "X-SA-Fp" },
+    "pow": {
+      "enabled": true,
+      "algorithm": "blake3",
+      "adaptive": true,
+      "baseDifficulty": 18,
+      "maxDifficulty": 24,
+      "nonceHmac": true
+    },
+    "challenge": { "status": 428 },
+    "serverScore": { "recompute": true, "trustClientScore": false },
+    "risk": { "low": 30, "medium": 60, "high": 80, "critical": 95 },
+    "response": { "low": "allow", "medium": "challenge", "high": "decoy", "critical": "deny" }
+  },
+  "server": {
+    "verify": { "stateless": true },
+    "rateLimit": { "enabled": true, "perTokenPerMinute": 120, "perIpPerMinute": 60 },
+    "edgeFingerprint": { "enabled": false },
+    "decoy": { "enabled": true }
+  },
+  "runtime": {
+    "requestBudget": "session",
+    "beacon": { "enabled": false }
+  },
+  "overrides": {}
+}

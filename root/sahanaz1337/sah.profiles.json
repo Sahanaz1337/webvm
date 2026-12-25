@@ -1,0 +1,63 @@
+{
+  "version": "1.0.0",
+  "note": "strength is a convenience preset. Any explicit option in the config file overrides the preset.",
+  "presets": {
+    "off": {
+      "shell.enabled": false,
+      "vm.enabled": false,
+      "ast.stringArray.enabled": false,
+      "ast.controlFlowFlattening.enabled": false,
+      "ast.deadCode.enabled": false,
+      "ast.identifierRenaming.enabled": false,
+      "ast.selfDefending.enabled": false,
+      "detectors.mode": "off",
+      "protocol.pow.enabled": false,
+      "protocol.token.ttlSeconds": 86400
+    },
+    "basic": {
+      "vm.coverage": 0.3,
+      "vm.scoreThreshold": 70,
+      "vm.isa.handlerVariants": 2,
+      "vm.isa.handlerDecoys": false,
+      "vm.isa.metamorphic": false,
+      "vm.isa.enginePoolSize": 1,
+      "vm.nested.enabled": false,
+      "ast.controlFlowFlattening.enabled": false,
+      "ast.deadCode.enabled": false,
+      "ast.selfDefending.enabled": false,
+      "detectors.items.cdp.enabled": false,
+      "detectors.items.stealthOverride.enabled": false,
+      "detectors.items.behaviorEntropy.enabled": false,
+      "protocol.token.ttlSeconds": 1800,
+      "protocol.pow.baseDifficulty": 16,
+      "protocol.pow.maxDifficulty": 20
+    },
+    "standard": {},
+    "strong": {
+      "vm.coverage": 0.85,
+      "vm.scoreThreshold": 40,
+      "vm.isa.handlerVariants": 6,
+      "vm.isa.enginePoolSize": 6,
+      "protocol.token.ttlSeconds": 600,
+      "protocol.token.bind.ipPrefix": true,
+      "protocol.pow.baseDifficulty": 20,
+      "protocol.pow.maxDifficulty": 26
+    },
+    "max": {
+      "vm.coverage": 1.0,
+      "vm.scoreThreshold": 20,
+      "vm.isa.handlerVariants": 8,
+      "vm.isa.enginePoolSize": 8,
+      "vm.isa.superOps": true,
+      "vm.antiDebugTiming.enabled": true,
+      "detectors.items.devtools.enabled": true,
+      "detectors.items.debuggerTiming.enabled": true,
+      "detectors.items.stackCheck.enabled": true,
+      "protocol.token.ttlSeconds": 300,
+      "protocol.token.bind.ipPrefix": true,
+      "protocol.pow.baseDifficulty": 22,
+      "protocol.pow.maxDifficulty": 28,
+      "server.edgeFingerprint.enabled": true
+    }
+  }
+}
