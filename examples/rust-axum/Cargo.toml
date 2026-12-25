@@ -1,0 +1,16 @@
+[package]
+name = "sahanaz-webvm-attest"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/attest.rs"
+
+[dependencies]
+axum = "0.7"
+ed25519-dalek = "2"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+serde_json = "1"
+rand = "0.8"

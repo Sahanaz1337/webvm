@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { compileSource } = require('../compiler');
+const { compileSource, buildMiniVmDefinition } = require('../compiler');
 const { obfuscateAst } = require('../compiler/obfuscate');
 
 function walk(dir, base = dir, out = []) {
@@ -65,7 +65,8 @@ function pack(opts) {
 
     if (ext === '.js' && relPosix !== 'sah-runtime.js' && relPosix !== 'sah-guard.js') {
       const code = fs.readFileSync(srcPath, 'utf8');
-      const res = compileSource(code, { startId: nextId });
+      const useNested = !!(config.vm && config.vm.nested && config.vm.nested.enabled);
+      const res = compileSource(code, { startId: nextId, nestedVM: useNested });
       nextId = res.nextId;
       let outCode = code;
       if (res.count > 0) {
@@ -108,7 +109,15 @@ function pack(opts) {
   const runtimePath = path.resolve(__dirname, '..', 'runtime', 'sah-runtime.js');
   const blake3Path = path.resolve(__dirname, '..', 'crypto', 'blake3.js');
   const runtimeSrc = fs.readFileSync(blake3Path, 'utf8') + '\n' + fs.readFileSync(runtimePath, 'utf8');
-  const registrySrc = definitions.map((d) => `__sah.define(${d.id}, ${JSON.stringify(d)});`).join('\n');
+  const needsMini = definitions.some((d) => d.nested);
+  let miniLine = '';
+  if (needsMini) {
+    const miniMeta = buildMiniVmDefinition(nextId);
+    nextId = miniMeta.id + 1;
+    definitions.push(miniMeta);
+    miniLine = `\n__sah.setMiniId(${miniMeta.id});`;
+  }
+  const registrySrc = definitions.map((d) => `__sah.define(${d.id}, ${JSON.stringify(d)});`).join('\n') + miniLine;
   fs.writeFileSync(path.join(output, 'sah-runtime.js'), runtimeSrc + '\n' + registrySrc + '\n', 'utf8');
   if (guardEnabled) {
     fs.copyFileSync(path.resolve(__dirname, '..', 'runtime', 'sah-guard.js'), path.join(output, 'sah-guard.js'));

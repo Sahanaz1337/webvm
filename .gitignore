@@ -4,3 +4,4 @@ dist-protected/
 *.log
 .DS_Store
 sah.config.json
+examples/rust-axum/target/

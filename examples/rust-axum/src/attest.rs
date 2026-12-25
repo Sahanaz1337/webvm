@@ -11,7 +11,6 @@
 //! Note: reference module (not compiled by CI in this repo; run cargo test in your server project).
 
 use axum::{
-    body::Body,
     extract::{Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::Next,
@@ -128,7 +127,8 @@ impl AttestState {
         if now() - ts > 120 || ts > now() + 5 { return false; }
         let mut mac = HmacSha256::new_from_slice(&self.hmac_key).unwrap();
         mac.update(body.as_bytes());
-        if format!("{:x}", mac.finalize().into_bytes())[..32] != parts[2][..] { return false; }
+        let exp = format!("{:x}", mac.finalize().into_bytes());
+        if exp[..32] != parts[2][..] { return false; }
         let digest = Sha256::digest(format!("{}:{}", challenge, solution).as_bytes());
         let mut zeros = 0u32;
         for b in digest.iter() {
@@ -160,14 +160,14 @@ fn with_cookie(mut resp: Response, token: &str, ttl: i64) -> Response {
 pub async fn middleware(State(st): State<Arc<AttestState>>, req: Request, next: Next) -> Response {
     let ip = header_str(req.headers(), "x-forwarded-for").unwrap_or("unknown").to_string();
     if !st.rate_ok(&format!("ip:{}", ip), st.policy.ip_limit_per_min) {
-        return (StatusCode::TOO_MANY_REQUESTS, Body::from("{\"error\":\"rate_limited\"}")).into_response();
+        return (StatusCode::TOO_MANY_REQUESTS, String::from("{\"error\":\"rate_limited\"}")).into_response();
     }
     if let Some(tok) = cookie_val(req.headers(), "__sa_t") {
         if let Some(claims) = st.verify_token(&tok) {
             let risk = claims.get("risk").and_then(|r| r.as_u64()).unwrap_or(0) as u32;
             if risk >= st.policy.risk_high {
                 // server-side decoy path (no error leak)
-                return (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], Body::from("{\"data\":null}")).into_response();
+                return (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], String::from("{\"data\":null}")).into_response();
             }
             return next.run(req).await;
         }
@@ -183,13 +183,13 @@ pub async fn middleware(State(st): State<Arc<AttestState>>, req: Request, next: 
                 if score >= st.policy.risk_high {
                     let ch = st.make_challenge();
                     let body = format!("{{\"challenge\":\"{}\",\"difficulty\":{}}}", ch, st.policy.pow_difficulty);
-                    let mut resp = (StatusCode::from_u16(428).unwrap(), [(header::CONTENT_TYPE, "application/json")], Body::from(body)).into_response();
+                    let mut resp = (StatusCode::from_u16(428).unwrap(), [(header::CONTENT_TYPE, "application/json")], body).into_response();
                     if let Ok(v) = HeaderValue::from_str(&ch) { resp.headers_mut().insert("x-sa-challenge", v); }
                     return resp;
                 }
                 if score < st.policy.risk_low {
                     let tok = st.issue_token(score, false);
-                    let resp = (StatusCode::OK, Body::from("{\"ok\":true}")).into_response();
+                    let resp = (StatusCode::OK, String::from("{\"ok\":true}")).into_response();
                     return with_cookie(resp, &tok, st.policy.token_ttl_seconds);
                 }
             }
@@ -201,11 +201,73 @@ pub async fn middleware(State(st): State<Arc<AttestState>>, req: Request, next: 
     if let (Some(ch), Some(sol)) = (ch_hdr, pow_hdr) {
         if st.verify_pow(&ch, &sol) {
             let tok = st.issue_token(0, true);
-            let resp = (StatusCode::OK, Body::from("{\"ok\":true}")).into_response();
+            let resp = (StatusCode::OK, String::from("{\"ok\":true}")).into_response();
             return with_cookie(resp, &tok, st.policy.token_ttl_seconds);
         }
-        return (StatusCode::FORBIDDEN, Body::from("{\"error\":\"bad_pow\"}")).into_response();
+        return (StatusCode::FORBIDDEN, String::from("{\"error\":\"bad_pow\"}")).into_response();
     }
 
     next.run(req).await
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_sign_verify_and_tamper() {
+        let st = AttestState::new([7u8; 32], b"secret".to_vec(), Policy::default());
+        let tok = st.issue_token(5, false);
+        assert!(st.verify_token(&tok).is_some());
+        let mut bad = tok.clone();
+        let idx = bad.len() - 3;
+        bad.replace_range(idx..idx + 1, if &bad[idx..idx + 1] == "A" { "B" } else { "A" });
+        assert!(st.verify_token(&bad).is_none());
+    }
+
+    #[test]
+    fn pow_roundtrip_and_bad_solution() {
+        let st = AttestState::new([9u8; 32], b"secret".to_vec(), Policy::default());
+        let ch = st.make_challenge();
+        let mut sol = String::new();
+        for i in 0u64..2_000_000 {
+            let cand = i.to_string();
+            let digest = Sha256::digest(format!("{}:{}", ch, cand).as_bytes());
+            if digest[0] == 0 {
+                sol = cand;
+                break;
+            }
+        }
+        // policy difficulty 14 (~64 avg hashes) so difficulty 14 satisfied by digest[0]==0 (8 bits) usually; verify with full check
+        if st.verify_pow(&ch, &sol) {
+            assert!(true);
+        } else {
+            // find full difficulty solution
+            let mut found = false;
+            for i in 0u64..5_000_000 {
+                let cand = i.to_string();
+                let digest = Sha256::digest(format!("{}:{}", ch, cand).as_bytes());
+                let mut zeros = 0u32;
+                for b in digest.iter() { if *b == 0 { zeros += 8; } else { zeros += b.leading_zeros(); break; } }
+                if zeros >= st.policy.pow_difficulty { sol = cand; found = true; break; }
+            }
+            assert!(found);
+            assert!(st.verify_pow(&ch, &sol));
+        }
+        assert!(!st.verify_pow(&ch, "definitely-wrong-solution-xyz"));
+    }
+
+    #[test]
+    fn server_recomputes_score_from_bits() {
+        let st = AttestState::new([3u8; 32], b"secret".to_vec(), Policy::default());
+        let bits = serde_json::json!({"webdriver": 1, "headlessUA": 1});
+        assert_eq!(st.score_bits(&bits), 60);
+        assert!(st.score_bits(&bits) >= st.policy.risk_high - 1);
+    }
+
+    #[test]
+    fn axum_middleware_compiles_and_is_usable() {
+        let _mw = middleware;
+    }
 }

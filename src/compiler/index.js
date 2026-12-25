@@ -8,6 +8,19 @@ const t = require('@babel/types');
 const OPS = require('../runtime/sah-runtime.js').OPS;
 const blake3 = require('../crypto/blake3.js');
 
+class Unsupported extends Error {}
+function fail(msg) { throw new Unsupported(msg); }
+
+const BIN = {
+  '+': OPS.ADD, '-': OPS.SUB, '*': OPS.MUL, '/': OPS.DIV, '%': OPS.MOD, '**': OPS.POW,
+  '&': OPS.BIT_AND, '|': OPS.BIT_OR, '^': OPS.BIT_XOR, '<<': OPS.SHL, '>>': OPS.SHR, '>>>': OPS.USHR,
+  '<': OPS.LT, '>': OPS.GT, '<=': OPS.LE, '>=': OPS.GE,
+  '==': OPS.EQ, '!=': OPS.NEQ, '===': OPS.SEQ, '!==': OPS.SNEQ,
+  in: OPS.IN, instanceof: OPS.INSTANCEOF
+};
+
+const NUM_OPCODES = 64;
+
 function blake3Mask(plain, meta) {
   const keyMaterial = JSON.stringify(meta.consts) + '|' + (meta.params || []).join(',') + '|' + (meta.name || '');
   const key32 = blake3.hashBytes(keyMaterial);
@@ -20,47 +33,218 @@ function blake3Mask(plain, meta) {
   return out;
 }
 
-function shufflePerm(n, decoys = 16) {
+function shufflePerm(n, decoys) {
   const arr = [];
   for (let i = 0; i < n; i++) arr.push(i);
   for (let i = n - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
   }
-  // local -> semantic table; extra tail slots are decoy entries never referenced
   const inv = new Array(n + decoys);
   for (let i = 0; i < n; i++) inv[arr[i]] = i;
   for (let i = n; i < n + decoys; i++) inv[i] = Math.floor(Math.random() * n);
   return { toLocal: arr, perm: inv };
 }
 
-class Unsupported extends Error {}
+// ---------------- inner mini VM for nestedVM (VM-in-VM) ----------------
 
-function fail(msg) { throw new Unsupported(msg); }
+const MINI_SRC = `function sahMiniVM(code, K, args) {
+  var slots = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+  var stack = [];
+  var n = args.length;
+  var i = 0;
+  while (i < n) { slots[i] = args[i]; i = i + 1; }
+  var pc = 0;
+  while (true) {
+    var op = code[pc];
+    var a = code[pc + 1];
+    var b = code[pc + 2];
+    pc = pc + 3;
+    if (op === 1) { stack.push(K[a]); }
+    else if (op === 2) { stack.push(slots[a]); }
+    else if (op === 3) { slots[a] = stack.pop(); }
+    else if (op === 4) { b = stack.pop(); a = stack.pop(); stack.push(a + b); }
+    else if (op === 5) { b = stack.pop(); a = stack.pop(); stack.push(a - b); }
+    else if (op === 6) { b = stack.pop(); a = stack.pop(); stack.push(a * b); }
+    else if (op === 7) { b = stack.pop(); a = stack.pop(); stack.push(a / b); }
+    else if (op === 8) { b = stack.pop(); a = stack.pop(); stack.push(a % b); }
+    else if (op === 9) { b = stack.pop(); a = stack.pop(); stack.push(a < b); }
+    else if (op === 10) { b = stack.pop(); a = stack.pop(); stack.push(a > b); }
+    else if (op === 11) { b = stack.pop(); a = stack.pop(); stack.push(a <= b); }
+    else if (op === 12) { b = stack.pop(); a = stack.pop(); stack.push(a >= b); }
+    else if (op === 13) { b = stack.pop(); a = stack.pop(); stack.push(a == b); }
+    else if (op === 14) { b = stack.pop(); a = stack.pop(); stack.push(a != b); }
+    else if (op === 15) { b = stack.pop(); a = stack.pop(); stack.push(a === b); }
+    else if (op === 16) { b = stack.pop(); a = stack.pop(); stack.push(a !== b); }
+    else if (op === 17) { stack.push(!stack.pop()); }
+    else if (op === 18) { stack.push(-stack.pop()); }
+    else if (op === 20) { pc = a; }
+    else if (op === 21) { if (!stack.pop()) { pc = a; } }
+    else if (op === 22) { if (stack.pop()) { pc = a; } }
+    else if (op === 30) { return stack.pop(); }
+    if (pc < 0 || pc >= code.length) { return undefined; }
+  }
+}`;
 
-const BIN = {
-  '+': OPS.ADD, '-': OPS.SUB, '*': OPS.MUL, '/': OPS.DIV, '%': OPS.MOD, '**': OPS.POW,
-  '&': OPS.BIT_AND, '|': OPS.BIT_OR, '^': OPS.BIT_XOR, '<<': OPS.SHL, '>>': OPS.SHR, '>>>': OPS.USHR,
-  '<': OPS.LT, '>': OPS.GT, '<=': OPS.LE, '>=': OPS.GE,
-  '==': OPS.EQ, '!=': OPS.NEQ, '===': OPS.SEQ, '!==': OPS.SNEQ,
-  in: OPS.IN, instanceof: OPS.INSTANCEOF
-};
+const MBIN = { '+': 4, '-': 5, '*': 6, '/': 7, '%': 8, '<': 9, '>': 10, '<=': 11, '>=': 12, '==': 13, '!=': 14, '===': 15, '!==': 16 };
 
-class Emitter {
-  constructor(fnPath, node, id) {
-    this.fnPath = fnPath;
+function collectMiniVars(s, em) {
+  if (!s || typeof s !== 'object') return;
+  if (s.type === 'FunctionExpression' || s.type === 'FunctionDeclaration' || s.type === 'ArrowFunctionExpression') return;
+  if (s.type === 'VariableDeclarator') {
+    if (s.id.type !== 'Identifier') fail('mini destructure');
+    if (!em.slots.has(s.id.name)) em.slots.set(s.id.name, em.slotCount++);
+  }
+  for (const k of Object.keys(s)) {
+    if (k === 'loc' || k === 'start' || k === 'end') continue;
+    const v = s[k];
+    if (Array.isArray(v)) v.forEach((x) => collectMiniVars(x, em));
+    else if (v && typeof v === 'object' && v.type) collectMiniVars(v, em);
+  }
+}
+
+class MiniEmitter {
+  constructor(node) {
     this.node = node;
-    this.id = id;
-    this.selfName = ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id) ? node.id.name : null;
     this.code = [];
     this.consts = [];
-    this.constMap = new Map();
+    this.slots = new Map();
+    this.slotCount = 0;
+    for (const p of node.params) {
+      if (p.type !== 'Identifier') fail('mini param');
+      this.slots.set(p.name, this.slotCount++);
+    }
+    collectMiniVars(node.body, this);
+    if (this.slotCount >= 30) fail('mini slots');
+  }
+  k(v) { const i = this.consts.length; this.consts.push(v); return i; }
+  e(op, a = 0, b = 0) { this.code.push(op, a, b); return this.code.length - 3; }
+  jump(op) { return this.e(op, -1, 0); }
+  at() { return this.code.length; }
+  patch(i, target) { this.code[i + 1] = target; }
+  stmt(s) {
+    switch (s.type) {
+      case 'VariableDeclaration':
+        for (const d of s.declarations) {
+          if (d.id.type !== 'Identifier' || !d.init) fail('mini decl');
+          this.expr(d.init);
+          this.e(3, this.slots.get(d.id.name));
+        }
+        break;
+      case 'ExpressionStatement': this.expr(s.expression); break;
+      case 'BlockStatement': for (const x of s.body) this.stmt(x); break;
+      case 'ReturnStatement': this.expr(s.argument || t.numericLiteral(0)); this.e(30); break;
+      case 'IfStatement': {
+        this.expr(s.test);
+        const jf = this.jump(21);
+        this.stmt(s.consequent);
+        if (s.alternate) {
+          const je = this.jump(20);
+          this.patch(jf, this.at());
+          this.stmt(s.alternate);
+          this.patch(je, this.at());
+        } else this.patch(jf, this.at());
+        break;
+      }
+      case 'WhileStatement': {
+        const st = this.at();
+        this.expr(s.test);
+        const jf = this.jump(21);
+        this.stmt(s.body);
+        this.e(20, st);
+        const end = this.at();
+        this.patch(jf, end);
+        break;
+      }
+      case 'ForStatement': {
+        if (s.init) this.stmt(s.init);
+        const cond = this.at();
+        let jf = -1;
+        if (s.test) { this.expr(s.test); jf = this.jump(21); }
+        this.stmt(s.body);
+        if (s.update) this.expr(s.update);
+        this.e(20, cond);
+        const end = this.at();
+        if (jf !== -1) this.patch(jf, end);
+        break;
+      }
+      default: fail('mini stmt ' + s.type);
+    }
+  }
+  expr(e) {
+    switch (e.type) {
+      case 'NumericLiteral': this.e(1, this.k(e.value)); break;
+      case 'Identifier':
+        if (this.slots.has(e.name)) this.e(2, this.slots.get(e.name));
+        else fail('mini id');
+        break;
+      case 'BinaryExpression': {
+        const op = MBIN[e.operator];
+        if (!op) fail('mini bin');
+        this.expr(e.left); this.expr(e.right); this.e(op);
+        break;
+      }
+      case 'UnaryExpression':
+        if (e.operator !== '-' && e.operator !== '!') fail('mini unary');
+        this.expr(e.argument); this.e(e.operator === '-' ? 18 : 17);
+        break;
+      case 'UpdateExpression': {
+        if (e.argument.type !== 'Identifier' || !this.slots.has(e.argument.name)) fail('mini update');
+        const sl = this.slots.get(e.argument.name);
+        this.e(2, sl); this.e(1, this.k(1)); this.e(e.operator === '++' ? 4 : 5); this.e(3, sl);
+        break;
+      }
+      case 'AssignmentExpression': {
+        if (e.left.type !== 'Identifier' || !this.slots.has(e.left.name)) fail('mini assign');
+        const sl = this.slots.get(e.left.name);
+        if (e.operator === '=') this.expr(e.right);
+        else {
+          const b = MBIN[e.operator.slice(0, -1)];
+          if (!b) fail('mini op');
+          this.e(2, sl); this.expr(e.right); this.e(b);
+        }
+        this.e(3, sl);
+        break;
+      }
+      default: fail('mini expr ' + e.type);
+    }
+  }
+  run() {
+    if (this.node.body.type !== 'BlockStatement') { this.expr(this.node.body); this.e(30); return this; }
+    for (const s of this.node.body.body) this.stmt(s);
+    this.e(1, this.k(0)); this.e(30);
+    return this;
+  }
+}
+
+// ---------------- main VM emitter ----------------
+
+class Emitter {
+  constructor(fnPath, node, opts = {}) {
+    this.fnPath = fnPath;
+    this.node = node;
+    this.parent = opts.parent || null;
+    this.allDefs = opts.allDefs || [];
+    this.pathMap = opts.pathMap || new WeakMap();
+    this.idRef = opts.idRef || { next: opts.id || 1 };
+    this.permEnabled = opts.opcodeRandomization !== false;
+    this.decoys = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
+    this.nestedVMEnabled = !!opts.nestedVM;
+    this.doneSet = opts.doneSet || new WeakSet();
+
+    this.code = [];
     this.opPositions = new Set();
-    this.breakables = [];
+    this.consts = [];
+    this.constMap = new Map();
     this.handlers = [];
     this.loops = [];
     this.slots = new Map();
     this.slotCount = 0;
+    this.paramUnpack = [];
+    this.cellSlots = new Set();
+    this.upNames = [];
+    this.upIndexMap = new Map();
+    this.globalNames = new Set();
   }
 
   addConst(v) {
@@ -92,88 +276,191 @@ class Emitter {
     return s;
   }
 
+  ensureUp(name) {
+    if (this.upIndexMap.has(name)) return this.upIndexMap.get(name);
+    const idx = this.upNames.length;
+    this.upNames.push(name);
+    this.upIndexMap.set(name, idx);
+    return idx;
+  }
+
+  resolveUpForChild(name) {
+    if (this.slots.has(name)) {
+      const s = this.slots.get(name);
+      this.cellSlots.add(s);
+      return [0, s];
+    }
+    return [1, this.ensureUp(name)];
+  }
+
+  collectPatternNames(pat, cb) {
+    if (pat.type === 'Identifier') cb(pat.name);
+    else if (pat.type === 'ArrayPattern') {
+      for (const e of pat.elements) { if (!e || e.type === 'RestElement') fail('rest/hole pattern'); this.collectPatternNames(e, cb); }
+    } else if (pat.type === 'ObjectPattern') {
+      for (const pr of pat.properties) {
+        if (pr.type !== 'ObjectProperty') fail('object rest');
+        if (pr.value.type === 'AssignmentPattern') fail('default pattern');
+        this.collectPatternNames(pr.value, cb);
+      }
+    } else fail('pattern ' + pat.type);
+  }
+
+  unpackPattern(pat, sourceSlot) {
+    if (pat.type === 'Identifier') {
+      this.op(OPS.LOAD_LOCAL, sourceSlot);
+      this.op(OPS.STORE_LOCAL, this.slots.get(pat.name));
+      return;
+    }
+    if (pat.type === 'ArrayPattern') {
+      for (let i = 0; i < pat.elements.length; i++) {
+        const e = pat.elements[i];
+        if (!e || e.type === 'RestElement') fail('rest pattern');
+        const eslot = this.declare('__ptmp' + i + '_' + this.slotCount, 'var');
+        this.op(OPS.LOAD_LOCAL, sourceSlot);
+        this.op(OPS.PUSH_K, this.addConst(i));
+        this.op(OPS.GET_ELEM);
+        this.op(OPS.STORE_LOCAL, eslot);
+        this.unpackPattern(e, eslot);
+      }
+      return;
+    }
+    if (pat.type === 'ObjectPattern') {
+      for (const pr of pat.properties) {
+        const val = pr.value;
+        const eslot = this.declare('__otmp' + this.slotCount, 'var');
+        this.op(OPS.LOAD_LOCAL, sourceSlot);
+        if (pr.computed) { this.expr(pr.key); this.op(OPS.GET_ELEM); }
+        else {
+          const key = pr.key.type === 'Identifier' ? pr.key.name : pr.key.value;
+          this.op(OPS.GET_PROP, this.addConst(key));
+        }
+        this.op(OPS.STORE_LOCAL, eslot);
+        this.unpackPattern(val, eslot);
+      }
+      return;
+    }
+    fail('pattern ' + pat.type);
+  }
+
   prepare() {
     const node = this.node;
     if (node.generator) fail('generator');
-    if (node.type === 'ArrowFunctionExpression') {
-      // arrow has no own 'arguments' binding from outer scope in non-strict wrappers; disallow references to outer arguments
-      const self = this;
-      this.fnPath.traverse({ Identifier(p) { if (p.node.name === 'arguments' && p.isReferencedIdentifier()) fail('arrow arguments'); } });
-      void self;
-    }
-    for (const p of node.params) {
-      if (p.type !== 'Identifier') fail('param pattern');
-      this.declare(p.name, 'param');
-    }
-    // free variable check
-    const fnPath = this.fnPath;
-    let bad = false;
-    fnPath.traverse({
-      ReferencedIdentifier(p) {
-        const b = p.scope.getBinding(p.node.name);
-        if (!b) return; // unbound global
-        let cur = b.scope.path;
-        let inside = false;
-        while (cur) { if (cur === fnPath) { inside = true; break; } cur = cur.parentPath; }
-        if (!inside) bad = true;
+
+    for (let pi = 0; pi < node.params.length; pi++) {
+      const p = node.params[pi];
+      if (p.type === 'Identifier') this.declare(p.name, 'param');
+      else {
+        if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') fail('param type');
+        if (this.slotCount <= pi) this.slotCount = pi + 1;
+        this.paramUnpack.push({ pattern: p, tmp: pi });
       }
-    });
-    if (bad) fail('free variable');
-    // collect declarations
+    }
+
     const self = this;
-    fnPath.traverse({
+    this.fnPath.traverse({
+      Function(p) {
+        if (p.node === node) return;
+        if (p.isFunctionDeclaration() && p.node.id) self.declare(p.node.id.name, 'var');
+        p.skip();
+      },
       VariableDeclarator(p) {
-        if (p.node.id.type !== 'Identifier') fail('destructuring');
-        self.declare(p.node.id.name, p.parent.kind);
+        if (p.node.id.type === 'Identifier') self.declare(p.node.id.name, p.parent.kind);
+        else self.collectPatternNames(p.node.id, (nm) => self.declare(nm, p.parent.kind));
       },
       CatchClause(p) {
-        if (p.node.param) {
-          if (p.node.param.type !== 'Identifier') fail('catch pattern');
-          self.declare(p.node.param.name, 'let');
-        }
+        if (p.node.param) self.collectPatternNames(p.node.param, (nm) => self.declare(nm, 'let'));
+      },
+      ReferencedIdentifier(p) {
+        const b = p.scope.getBinding(p.node.name);
+        if (!b && p.node.name !== 'arguments' && p.node.name !== 'undefined') self.globalNames.add(p.node.name);
       }
     });
+
+    if (node.type === 'ArrowFunctionExpression') {
+      let usesArgs = false;
+      this.fnPath.traverse({
+        Function(p) { if (p.node !== node) p.skip(); },
+        Identifier(p) { if (p.node.name === 'arguments' && p.isReferencedIdentifier()) usesArgs = true; }
+      });
+      if (usesArgs) fail('arrow outer arguments');
+    }
   }
 
   compile() {
     this.prepare();
+    for (const u of this.paramUnpack) this.unpackPattern(u.pattern, u.tmp);
     const body = this.node.body;
     if (body.type === 'BlockStatement') {
       for (const st of body.body) this.stmt(st);
+      this.op(OPS.PUSH_UNDEF);
+      this.op(OPS.RET);
     } else {
-      this.expr(body); this.op(OPS.RET);
-      return this;
+      this.expr(body);
+      this.op(OPS.RET);
     }
-    this.op(OPS.PUSH_UNDEF); this.op(OPS.RET);
     return this;
+  }
+
+  emitClosure(fnNode) {
+    this.doneSet.add(fnNode);
+    const childPath = this.pathMap.get(fnNode);
+    const childEm = new Emitter(childPath, fnNode, {
+      parent: this,
+      allDefs: this.allDefs,
+      pathMap: this.pathMap,
+      idRef: this.idRef,
+      opcodeRandomization: this.permEnabled,
+      handlerDecoys: this.decoys,
+      nestedVM: this.nestedVMEnabled,
+      doneSet: this.doneSet
+    }).compile();
+    const cid = this.idRef.next++;
+    const childMeta = buildMeta(childEm, cid, {
+      opcodeRandomization: this.permEnabled,
+      handlerDecoys: this.decoys,
+      nestedVM: this.nestedVMEnabled
+    });
+    this.allDefs.push(childMeta);
+    const specs = childEm.upNames.map((nm) => this.resolveUpForChild(nm));
+    this.op(OPS.CLOSURE, cid, specs.length);
+    for (const [k, idx] of specs) { this.code.push(k, idx); }
   }
 
   // ---------- statements ----------
   stmt(node) {
     switch (node.type) {
-      case 'ExpressionStatement': {
+      case 'FunctionDeclaration': {
+        if (!node.id) fail('anon fn decl');
+        this.emitClosure(node);
+        const slot = this.slots.get(node.id.name);
+        if (slot !== undefined) this.op(OPS.STORE_LOCAL, slot);
+        else this.op(OPS.UPVAL_STORE, this.ensureUp(node.id.name));
+        break;
+      }
+      case 'ExpressionStatement':
         this.expr(node.expression);
         this.op(OPS.POP);
         break;
-      }
-      case 'VariableDeclaration': {
+      case 'VariableDeclaration':
         for (const d of node.declarations) {
-          if (d.id.type !== 'Identifier') fail('destructuring');
-          const slot = this.slots.get(d.id.name);
-          if (d.init) {
+          if (d.id.type !== 'Identifier') {
+            if (!d.init) fail('pattern without init');
+            const tmp = this.declare('__dtmp' + this.slotCount, 'var');
             this.expr(d.init);
-            this.op(OPS.STORE_LOCAL, slot);
-          } else if (node.kind !== 'var') {
-            this.op(OPS.PUSH_UNDEF); this.op(OPS.STORE_LOCAL, slot);
+            this.op(OPS.STORE_LOCAL, tmp);
+            this.unpackPattern(d.id, tmp);
+            continue;
           }
+          const slot = this.slots.get(d.id.name);
+          if (d.init) { this.expr(d.init); this.op(OPS.STORE_LOCAL, slot); }
+          else if (node.kind !== 'var') { this.op(OPS.PUSH_UNDEF); this.op(OPS.STORE_LOCAL, slot); }
         }
         break;
-      }
-      case 'ReturnStatement': {
+      case 'ReturnStatement':
         if (node.argument) this.expr(node.argument); else this.op(OPS.PUSH_UNDEF);
         this.op(OPS.RET);
         break;
-      }
       case 'IfStatement': {
         this.expr(node.test);
         const jElse = this.emitJump(OPS.JMP_IF_FALSE);
@@ -183,20 +470,17 @@ class Emitter {
           this.patch(jElse, this.here());
           this.stmt(node.alternate);
           this.patch(jEnd, this.here());
-        } else {
-          this.patch(jElse, this.here());
-        }
+        } else this.patch(jElse, this.here());
         break;
       }
-      case 'BlockStatement': {
+      case 'BlockStatement':
         for (const st of node.body) this.stmt(st);
         break;
-      }
       case 'WhileStatement': {
         const start = this.here();
         this.expr(node.test);
         const jEnd = this.emitJump(OPS.JMP_IF_FALSE);
-        this.loops.push({ breaks: [], continues: [], continueTarget: start, isLoop: true });
+        this.loops.push({ breaks: [], continues: [], isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         for (const p of ctx.continues) this.patch(p, start);
@@ -208,7 +492,7 @@ class Emitter {
       }
       case 'DoWhileStatement': {
         const start = this.here();
-        this.loops.push({ breaks: [], continues: [], continueTarget: -1, isLoop: true });
+        this.loops.push({ breaks: [], continues: [], isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         const condPos = this.here();
@@ -222,15 +506,12 @@ class Emitter {
       case 'ForStatement': {
         if (node.init) {
           if (node.init.type === 'VariableDeclaration') this.stmt(node.init);
-          else this.expr(node.init), this.op(OPS.POP);
+          else { this.expr(node.init); this.op(OPS.POP); }
         }
         const condPos = this.here();
         let jEnd = -1;
-        if (node.test) {
-          this.expr(node.test);
-          jEnd = this.emitJump(OPS.JMP_IF_FALSE);
-        }
-        this.loops.push({ breaks: [], continues: [], continueTarget: -1, isLoop: true });
+        if (node.test) { this.expr(node.test); jEnd = this.emitJump(OPS.JMP_IF_FALSE); }
+        this.loops.push({ breaks: [], continues: [], isLoop: true });
         this.stmt(node.body);
         const ctx = this.loops.pop();
         const updatePos = this.here();
@@ -242,22 +523,42 @@ class Emitter {
         for (const p of ctx.breaks) this.patch(p, end);
         break;
       }
-      case 'BreakStatement': {
-        if (node.label) fail('labeled break');
-        if (!this.loops.length) fail('break outside loop');
-        this.loops[this.loops.length - 1].breaks.push(this.emitJump(OPS.JMP));
-        break;
-      }
-      case 'ContinueStatement': {
-        if (node.label) fail('labeled continue');
-        let target = null;
-        for (let i = this.loops.length - 1; i >= 0; i--) if (this.loops[i].isLoop) { target = this.loops[i]; break; }
-        if (!target) fail('continue outside loop');
-        target.continues.push(this.emitJump(OPS.JMP));
+      case 'ForOfStatement':
+      case 'ForInStatement': {
+        if (node.await) fail('for-await');
+        let storeSlot = -1, storeUp = -1, pattern = null;
+        if (node.left.type === 'VariableDeclaration') {
+          const d = node.left.declarations[0];
+          if (d.id.type === 'Identifier') storeSlot = this.slots.get(d.id.name);
+          else pattern = d.id;
+        } else if (node.left.type === 'Identifier') {
+          const sl = this.slots.get(node.left.name);
+          if (sl !== undefined) storeSlot = sl;
+          else storeUp = this.ensureUp(node.left.name);
+        } else fail('for left');
+        const itSlot = this.declare('__it' + this.slotCount, 'var');
+        const valSlot = this.declare('__iv' + this.slotCount, 'var');
+        this.expr(node.right);
+        this.op(OPS.FOR_START, node.type === 'ForInStatement' ? 1 : 0);
+        this.op(OPS.STORE_LOCAL, itSlot);
+        const start = this.here();
+        this.op(OPS.FOR_STEP, itSlot, valSlot);
+        const jEnd = this.emitJump(OPS.JMP_IF_FALSE);
+        if (pattern) this.unpackPattern(pattern, valSlot);
+        else if (storeSlot !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.STORE_LOCAL, storeSlot); }
+        else if (storeUp !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.UPVAL_STORE, storeUp); }
+        this.loops.push({ breaks: [], continues: [], isLoop: true });
+        this.stmt(node.body);
+        const ctx = this.loops.pop();
+        for (const p of ctx.continues) this.patch(p, start);
+        this.op(OPS.JMP, start);
+        const end = this.here();
+        this.patch(jEnd, end);
+        for (const p of ctx.breaks) this.patch(p, end);
         break;
       }
       case 'SwitchStatement': {
-        const tmp = this.slotCount++;
+        const tmp = this.declare('__sw' + this.slotCount, 'var');
         this.expr(node.discriminant);
         this.op(OPS.STORE_LOCAL, tmp);
         const caseTests = [];
@@ -271,7 +572,8 @@ class Emitter {
           caseTests.push(this.emitJump(OPS.JMP_IF_TRUE));
         }
         const jDefault = this.emitJump(OPS.JMP);
-        const swCtx = { breaks: [], continues: [], isLoop: false }; this.loops.push(swCtx);
+        const swCtx = { breaks: [], continues: [], isLoop: false };
+        this.loops.push(swCtx);
         const bodyStarts = new Array(node.cases.length).fill(-1);
         for (let i = 0; i < node.cases.length; i++) {
           bodyStarts[i] = this.here();
@@ -280,31 +582,37 @@ class Emitter {
         this.loops.pop();
         const end = this.here();
         for (const bp of swCtx.breaks) this.patch(bp, end);
-        const jAll = caseTests;
         for (let i = 0, ci = 0; i < node.cases.length; i++) {
-          if (node.cases[i].test) { this.patch(jAll[ci], bodyStarts[i]); ci++; }
+          if (node.cases[i].test) { this.patch(caseTests[ci], bodyStarts[i]); ci++; }
         }
         this.patch(jDefault, defaultIdx !== -1 ? bodyStarts[defaultIdx] : end);
-
         break;
       }
-      case 'ThrowStatement': {
+      case 'BreakStatement':
+        if (node.label || !this.loops.length) fail('break');
+        this.loops[this.loops.length - 1].breaks.push(this.emitJump(OPS.JMP));
+        break;
+      case 'ContinueStatement': {
+        if (node.label) fail('labeled continue');
+        let target = null;
+        for (let i = this.loops.length - 1; i >= 0; i--) if (this.loops[i].isLoop) { target = this.loops[i]; break; }
+        if (!target) fail('continue outside loop');
+        target.continues.push(this.emitJump(OPS.JMP));
+        break;
+      }
+      case 'ThrowStatement':
         this.expr(node.argument);
         this.op(OPS.THROW);
         break;
-      }
       case 'TryStatement': {
         if (node.finalizer || !node.handler) fail('finally');
         const h = node.handler;
         const jOver = this.emitJump(OPS.JMP);
         const handlerPc = this.here();
         if (h.param) {
-          if (h.param.type !== 'Identifier') fail('catch pattern');
-          const slot = this.slots.get(h.param.name);
-          this.op(OPS.STORE_LOCAL, slot);
-        } else {
-          this.op(OPS.POP);
-        }
+          if (h.param.type === 'Identifier') this.op(OPS.STORE_LOCAL, this.slots.get(h.param.name));
+          else { const es = this.declare('__ep' + this.slotCount, 'var'); this.op(OPS.STORE_LOCAL, es); this.unpackPattern(h.param, es); }
+        } else this.op(OPS.POP);
         for (const st of h.body.body) this.stmt(st);
         const jEnd = this.emitJump(OPS.JMP);
         const tryStart = this.here();
@@ -331,101 +639,98 @@ class Emitter {
       case 'BooleanLiteral':
         this.op(OPS.PUSH_K, this.addConst(node.value));
         break;
-      case 'NullLiteral':
-        this.op(OPS.PUSH_NULL);
-        break;
-      case 'ThisExpression':
-        this.op(OPS.LOAD_THIS);
-        break;
+      case 'NullLiteral': this.op(OPS.PUSH_NULL); break;
+      case 'ThisExpression': this.op(OPS.LOAD_THIS); break;
       case 'Identifier': {
         const name = node.name;
         if (name === 'arguments') { this.op(OPS.PUSH_ARGUMENTS); break; }
         if (name === 'undefined') { this.op(OPS.PUSH_UNDEF); break; }
         if (this.slots.has(name)) { this.op(OPS.LOAD_LOCAL, this.slots.get(name)); break; }
-        if (name === this.selfName) fail('self reference');
-        this.op(OPS.GET_GLOBAL, this.addConst(name));
+        if (this.globalNames.has(name)) { this.op(OPS.GET_GLOBAL, this.addConst(name)); break; }
+        this.op(OPS.UPVAL_LOAD, this.ensureUp(name));
         break;
       }
       case 'BinaryExpression': {
         const op = BIN[node.operator];
         if (op === undefined) fail('binary ' + node.operator);
-        this.expr(node.left);
-        this.expr(node.right);
-        this.op(op);
+        this.expr(node.left); this.expr(node.right); this.op(op);
         break;
       }
       case 'LogicalExpression': {
         if (node.operator === '&&') {
-          this.expr(node.left);
-          this.op(OPS.DUP);
+          this.expr(node.left); this.op(OPS.DUP);
           const j = this.emitJump(OPS.JMP_IF_FALSE);
-          this.op(OPS.POP);
-          this.expr(node.right);
-          this.patch(j, this.here());
+          this.op(OPS.POP); this.expr(node.right); this.patch(j, this.here());
         } else if (node.operator === '||') {
-          this.expr(node.left);
-          this.op(OPS.DUP);
+          this.expr(node.left); this.op(OPS.DUP);
           const j = this.emitJump(OPS.JMP_IF_TRUE);
-          this.op(OPS.POP);
-          this.expr(node.right);
-          this.patch(j, this.here());
+          this.op(OPS.POP); this.expr(node.right); this.patch(j, this.here());
         } else if (node.operator === '??') {
           this.expr(node.left);
           const jRight = this.emitJump(OPS.JMP_IF_NULLISH);
           const jEnd = this.emitJump(OPS.JMP);
           this.patch(jRight, this.here());
-          this.op(OPS.POP);
-          this.expr(node.right);
+          this.op(OPS.POP); this.expr(node.right);
           this.patch(jEnd, this.here());
-        } else fail('logical ' + node.operator);
+        } else fail('logical');
         break;
       }
       case 'UnaryExpression': {
         if (node.operator === '-') { this.expr(node.argument); this.op(OPS.NEG); }
-        else if (node.operator === '+') {
-          this.op(OPS.GET_GLOBAL, this.addConst('Number'));
-          this.expr(node.argument);
-          this.op(OPS.CALL, 1);
-        } else if (node.operator === '!') { this.expr(node.argument); this.op(OPS.NOT); }
+        else if (node.operator === '+') { this.op(OPS.GET_GLOBAL, this.addConst('Number')); this.expr(node.argument); this.op(OPS.CALL, 1); }
+        else if (node.operator === '!') { this.expr(node.argument); this.op(OPS.NOT); }
         else if (node.operator === '~') { this.expr(node.argument); this.op(OPS.BIT_NOT); }
         else if (node.operator === 'void') { this.expr(node.argument); this.op(OPS.VOID); }
         else if (node.operator === 'typeof') {
-          if (node.argument.type === 'Identifier' && !this.slots.has(node.argument.name) &&
-              node.argument.name !== 'arguments' && node.argument.name !== 'undefined' && node.argument.name !== this.selfName) {
+          if (node.argument.type === 'Identifier' && !this.slots.has(node.argument.name) && this.globalNames.has(node.argument.name)) {
             this.op(OPS.PUSH_K, this.addConst('undefined'));
-          } else {
-            this.expr(node.argument);
-            this.op(OPS.TYPEOF);
-          }
+          } else { this.expr(node.argument); this.op(OPS.TYPEOF); }
         } else fail('unary ' + node.operator);
         break;
       }
       case 'UpdateExpression': {
         if (node.argument.type !== 'Identifier') fail('update non-identifier');
-        const slot = this.slots.get(node.argument.name);
-        if (slot === undefined) fail('update global');
+        const name = node.argument.name;
         const delta = node.operator === '++' ? OPS.ADD : OPS.SUB;
-        if (node.prefix) {
-          this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.PUSH_K, this.addConst(1)); this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
-        } else {
-          this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.DUP); this.op(OPS.PUSH_K, this.addConst(1)); this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot); this.op(OPS.POP);
-        }
+        const one = this.addConst(1);
+        if (this.slots.has(name)) {
+          const slot = this.slots.get(name);
+          if (node.prefix) {
+            this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.PUSH_K, one); this.op(delta);
+            this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
+          } else {
+            this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.DUP); this.op(OPS.PUSH_K, one);
+            this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot); this.op(OPS.POP);
+          }
+        } else if (!this.globalNames.has(name)) {
+          const u = this.ensureUp(name);
+          if (node.prefix) {
+            this.op(OPS.UPVAL_LOAD, u); this.op(OPS.PUSH_K, one); this.op(delta);
+            this.op(OPS.DUP); this.op(OPS.UPVAL_STORE, u);
+          } else {
+            this.op(OPS.UPVAL_LOAD, u); this.op(OPS.DUP); this.op(OPS.PUSH_K, one);
+            this.op(delta); this.op(OPS.DUP); this.op(OPS.UPVAL_STORE, u); this.op(OPS.POP);
+          }
+        } else fail('update global');
         break;
       }
       case 'AssignmentExpression': {
         if (node.left.type === 'Identifier') {
-          const slot = this.slots.get(node.left.name);
-          if (slot === undefined) fail('assign global/outer');
-          if (node.operator === '=') {
-            this.expr(node.right);
-          } else {
-            const op = BIN[node.operator.slice(0, -1)];
-            if (op === undefined) fail('assign op ' + node.operator);
-            this.op(OPS.LOAD_LOCAL, slot);
-            this.expr(node.right);
-            this.op(op);
+          const name = node.left.name;
+          let idx = this.slots.get(name);
+          let loadOp = OPS.LOAD_LOCAL, storeOp = OPS.STORE_LOCAL;
+          if (idx === undefined) {
+            if (this.globalNames.has(name)) fail('assign global');
+            idx = this.ensureUp(name);
+            loadOp = OPS.UPVAL_LOAD; storeOp = OPS.UPVAL_STORE;
           }
-          this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
+          if (node.operator === '=') this.expr(node.right);
+          else {
+            const op = BIN[node.operator.slice(0, -1)];
+            if (op === undefined) fail('assign op');
+            this.op(loadOp, idx); this.expr(node.right); this.op(op);
+          }
+          this.op(OPS.DUP); this.op(storeOp, idx);
         } else if (node.left.type === 'MemberExpression' && node.operator === '=') {
           this.expr(node.left.object);
           if (node.left.computed) {
@@ -437,7 +742,7 @@ class Emitter {
             this.expr(node.right);
             this.op(OPS.SET_PROP, this.addConst(node.left.property.name));
           }
-        } else fail('assign target ' + node.left.type);
+        } else fail('assign target');
         break;
       }
       case 'ConditionalExpression': {
@@ -450,6 +755,10 @@ class Emitter {
         this.patch(jEnd, this.here());
         break;
       }
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        this.emitClosure(node);
+        break;
       case 'CallExpression': {
         if (node.optional) fail('optional call');
         for (const a of node.arguments) if (a.type === 'SpreadElement') fail('spread');
@@ -480,77 +789,96 @@ class Emitter {
         break;
       }
       case 'MemberExpression': {
-        if (node.optional) fail('optional member');
+        if (node.optional || node.object.type === 'Super') fail('optional/super member');
         this.expr(node.object);
-        if (node.computed) {
-          this.expr(node.property);
-          this.op(OPS.GET_ELEM);
-        } else {
+        if (node.computed) { this.expr(node.property); this.op(OPS.GET_ELEM); }
+        else {
           if (node.property.type !== 'Identifier') fail('member key');
           this.op(OPS.GET_PROP, this.addConst(node.property.name));
         }
         break;
       }
-      case 'ArrayExpression': {
-        for (const el of node.elements) {
-          if (!el || el.type === 'SpreadElement') fail('array hole/spread');
-          this.expr(el);
-        }
+      case 'ArrayExpression':
+        for (const el of node.elements) { if (!el || el.type === 'SpreadElement') fail('array hole/spread'); this.expr(el); }
         this.op(OPS.NEW_ARRAY, node.elements.length);
         break;
-      }
-      case 'ObjectExpression': {
+      case 'ObjectExpression':
         this.op(OPS.NEW_OBJECT);
         for (const prop of node.properties) {
-          if (prop.type !== 'ObjectProperty' || prop.method) fail('object prop ' + prop.type);
+          if (prop.type !== 'ObjectProperty' || prop.method) fail('object prop');
           if (prop.computed) this.expr(prop.key);
           else {
             let k;
             if (prop.key.type === 'Identifier') k = prop.key.name;
             else if (prop.key.type === 'StringLiteral') k = prop.key.value;
             else if (prop.key.type === 'NumericLiteral') k = String(prop.key.value);
-            else fail('object key ' + prop.key.type);
+            else fail('object key');
             this.op(OPS.PUSH_K, this.addConst(k));
           }
           this.expr(prop.value);
           this.op(OPS.OBJECT_SET);
         }
         break;
-      }
-      case 'TemplateLiteral': {
+      case 'TemplateLiteral':
         this.op(OPS.PUSH_K, this.addConst(node.quasis[0].value.cooked));
         for (let i = 0; i < node.expressions.length; i++) {
           this.expr(node.expressions[i]);
           this.op(OPS.ADD);
           const q = node.quasis[i + 1].value.cooked;
-          if (q !== '') {
-            this.op(OPS.PUSH_K, this.addConst(q)); this.op(OPS.ADD);
-          }
+          if (q !== '') { this.op(OPS.PUSH_K, this.addConst(q)); this.op(OPS.ADD); }
         }
         break;
-      }
-      case 'SequenceExpression': {
+      case 'SequenceExpression':
         for (let i = 0; i < node.expressions.length; i++) {
           this.expr(node.expressions[i]);
           if (i < node.expressions.length - 1) this.op(OPS.POP);
         }
         break;
-      }
-      case 'AwaitExpression': {
+      case 'AwaitExpression':
         this.expr(node.argument);
         this.op(OPS.AWAIT);
         break;
-      }
       default:
         fail('expr ' + node.type);
     }
   }
 }
 
-/**
- * Compile a source file: virtualize eligible functions, replace bodies with VM wrappers.
- * @returns {{code:string, definitions:Array, count:number}}
- */
+function buildMeta(em, id, opts) {
+  const meta = {
+    id,
+    name: (em.node.id && em.node.id.name) || (em.parent ? 'closure' : em.node.type),
+    params: em.node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
+    isAsync: !!em.node.async,
+    slots: em.slotCount,
+    consts: em.consts,
+    handlers: em.handlers,
+    cellSlots: Array.from(em.cellSlots),
+    upNames: em.upNames,
+    code: []
+  };
+
+  let finalCode = em.code;
+  if (opts.opcodeRandomization !== false) {
+    const pr = shufflePerm(NUM_OPCODES, opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys);
+    finalCode = em.code.map((w, i) => (em.opPositions.has(i) ? pr.toLocal[w] : w));
+    meta.perm = pr.perm;
+  }
+  meta.code = blake3Mask(finalCode, meta);
+
+  if (opts.nestedVM && !meta.isAsync && em.upNames.length === 0) {
+    try {
+      const mini = new MiniEmitter(em.node).run();
+      meta.nested = { code: mini.code, consts: mini.consts };
+      const shell = [OPS.PUSH_UNDEF, OPS.RET];
+      meta.code = blake3Mask(shell, meta);
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+    }
+  }
+  return meta;
+}
+
 function compileSource(source, opts = {}) {
   const ast = parser.parse(source, {
     sourceType: 'unambiguous',
@@ -558,61 +886,86 @@ function compileSource(source, opts = {}) {
     errorRecovery: false
   });
 
-  const definitions = [];
-  let nextId = opts.startId || 1;
-  const permEnabled = opts.opcodeRandomization !== false;
-  const decoys = opts.handlerDecoys === false ? 0 : 16;
+  const pathMap = new WeakMap();
+  traverse(ast, { Function(p) { if (!pathMap.has(p.node)) pathMap.set(p.node, p); } });
 
+  const candidates = [];
   traverse(ast, {
-    FunctionDeclaration(p) { tryVirtualize(p); },
-    FunctionExpression(p) { tryVirtualize(p); },
-    ArrowFunctionExpression(p) { tryVirtualize(p); },
-    ObjectMethod(p) { tryVirtualize(p); },
-    ClassMethod(p) { tryVirtualize(p); }
+    FunctionDeclaration(p) { candidates.push(p); },
+    FunctionExpression(p) { candidates.push(p); },
+    ArrowFunctionExpression(p) { candidates.push(p); },
+    ObjectMethod(p) { candidates.push(p); },
+    ClassMethod(p) { candidates.push(p); }
   });
 
-  function tryVirtualize(p) {
-    const node = p.node;
-    if (node.generator) return;
-    if (node.type === 'ClassMethod' && node.kind === 'get') { /* getters support body too */ }
-    let em;
-    try {
-      em = new Emitter(p, node, nextId).compile();
-    } catch (e) {
-      if (e instanceof Unsupported) return;
-      throw e;
-    }
-    const id = nextId++;
-    const meta = {
-      id,
-      name: (node.id && node.id.name) || node.type,
-      params: node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
-      isAsync: !!node.async,
-      slots: em.slotCount,
-      consts: em.consts,
-      handlers: em.handlers,
-      code: []
-    };
-    let finalCode = em.code;
-    if (permEnabled) {
-      const pr = shufflePerm(59, decoys);
-      finalCode = em.code.map((w, i) => (em.opPositions.has(i) ? pr.toLocal[w] : w));
-      meta.perm = pr.perm;
-    }
-    meta.code = blake3Mask(finalCode, meta);
-    definitions.push(meta);
+  const allDefs = [];
+  const done = new WeakSet();
+  const idRef = { next: opts.startId || 1 };
+  const compiledRoots = [];
 
+  // Compile inner-most last? We compile each root with recursive closure compilation; mark descendants done as they are emitted.
+  for (const p of candidates) {
+    if (done.has(p.node)) continue;
+    const beforeDefs = allDefs.length;
+    try {
+      const em = new Emitter(p, p.node, {
+        parent: null,
+        allDefs,
+        pathMap,
+        idRef,
+        opcodeRandomization: opts.opcodeRandomization,
+        handlerDecoys: opts.handlerDecoys === false ? 0 : 16,
+        nestedVM: opts.nestedVM,
+        doneSet: done
+      });
+      em.compile();
+      const id = idRef.next++;
+      const meta = buildMeta(em, id, {
+        opcodeRandomization: opts.opcodeRandomization,
+        handlerDecoys: opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys,
+        nestedVM: opts.nestedVM
+      });
+      allDefs.push(meta);
+      compiledRoots.push({ node: p.node, em, meta });
+    } catch (e) {
+      allDefs.length = beforeDefs;
+      if (!(e instanceof Unsupported)) throw e;
+      continue;
+    }
+  }
+
+  for (const item of compiledRoots) {
+    const node = item.node;
+    const em = item.em;
+    const meta = item.meta;
     const argsExpr = node.type === 'ArrowFunctionExpression'
       ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
       : t.identifier('arguments');
+    const upCells = t.arrayExpression(em.upNames.map((nm) =>
+      t.objectExpression([t.objectProperty(t.identifier('v'), t.identifier(nm))])
+    ));
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
-      t.numericLiteral(id), argsExpr, t.thisExpression()
+      t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
     ]);
     node.body = t.blockStatement([t.returnStatement(execCall)]);
   }
 
   const out = generate(ast, { comments: true }, source);
-  return { code: out.code, definitions, count: definitions.length, nextId };
+  return { code: out.code, definitions: allDefs, count: allDefs.length, nextId: idRef.next };
 }
 
-module.exports = { compileSource, Unsupported };
+// Build the mini-VM interpreter itself as bytecode for nestedVM (VM-in-VM)
+function buildMiniVmDefinition(startId = 900000, opts = {}) {
+  const r = compileSource(MINI_SRC, {
+    startId,
+    opcodeRandomization: opts.opcodeRandomization !== false,
+    handlerDecoys: false,
+    nestedVM: false
+  });
+  if (r.definitions.length !== 1) throw new Error('mini VM failed to compile to bytecode');
+  const meta = r.definitions[0];
+  meta.isMiniVm = true;
+  return meta;
+}
+
+module.exports = { compileSource, buildMiniVmDefinition, MINI_SRC, Unsupported };

@@ -77,14 +77,14 @@ const tests = [
     expr: 'JSON.stringify(f())', expect: JSON.stringify([true, true]), defs: 1, extra: { Date }
   },
   {
-    name: 'ineligible: closure stays original',
+    name: 'closure now virtualized',
     src: 'function makeAdder(x){ return function(y){ return x + y; }; }',
-    expr: 'makeAdder(3)(4)', expect: 7, defs: 0
+    expr: 'makeAdder(3)(4)', expect: 7, defs: 2
   },
   {
-    name: 'ineligible: recursion stays original',
+    name: 'recursion now virtualized',
     src: 'function fact(n){ return n <= 1 ? 1 : n * fact(n - 1); }',
-    expr: 'fact(6)', expect: 720, defs: 0
+    expr: 'fact(6)', expect: 720, defs: 1
   }
 ];
 

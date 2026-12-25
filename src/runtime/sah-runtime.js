@@ -20,7 +20,8 @@
     GET_PROP: 47, SET_PROP: 48, GET_ELEM: 49, SET_ELEM: 50,
     NEW_ARRAY: 51, NEW_OBJECT: 52, OBJECT_SET: 53,
     THROW: 54, AWAIT: 55, LOAD_THIS: 56, PUSH_ARGUMENTS: 57,
-    GET_GLOBAL: 58
+    GET_GLOBAL: 58, CLOSURE: 59, UPVAL_LOAD: 60, UPVAL_STORE: 61,
+    FOR_START: 62, FOR_STEP: 63
   };
 
   var G = (typeof globalThis !== 'undefined') ? globalThis : root;
@@ -78,7 +79,8 @@
     return out;
   }
 
-  function* run(fn, args, thisArg) {
+  function* run(fn, args, thisArg, upcells) {
+    upcells = upcells || [];
     var code = fn._decoded || (fn._decoded = unmask(fn));
     var perm = fn.perm || null;
     var K = fn.consts;
@@ -88,6 +90,15 @@
     for (var i = 0; i < slots.length; i++) slots[i] = undefined;
     var argLen = args ? args.length : 0;
     for (i = 0; i < argLen && i < slots.length; i++) slots[i] = args[i];
+    var cellMap = {};
+    var cellSlots = fn.cellSlots || [];
+    for (var cs = 0; cs < cellSlots.length; cs++) {
+      var cslot = cellSlots[cs];
+      cellMap[cslot] = { v: slots[cslot] };
+    }
+    function readSlot(s) { return cellMap[s] ? cellMap[s].v : slots[s]; }
+    function writeSlot(s, v) { if (cellMap[s]) cellMap[s].v = v; else slots[s] = v; }
+    function getCell(s) { if (!cellMap[s]) cellMap[s] = { v: slots[s] }; return cellMap[s]; }
     var pc = 0;
     var handlers = fn.handlers || [];
 
@@ -99,17 +110,17 @@
         while (true) {
           var rawOp = code[pc++];
           var op = perm ? perm[rawOp] : rawOp;
-          var a, b, c, obj, key, val, fnv, arr, n;
+          var a, b, c, obj, key, val, fnv, arr, n, cid;
           switch (op) {
             case OPS.PUSH_K: push(K[code[pc++]]); break;
             case OPS.PUSH_UNDEF: push(undefined); break;
             case OPS.PUSH_NULL: push(null); break;
             case OPS.PUSH_TRUE: push(true); break;
             case OPS.PUSH_FALSE: push(false); break;
-            case OPS.LOAD_ARG: push(slots[code[pc++]]); break;
-            case OPS.STORE_ARG: slots[code[pc++]] = pop(); break;
-            case OPS.LOAD_LOCAL: push(slots[code[pc++]]); break;
-            case OPS.STORE_LOCAL: slots[code[pc++]] = pop(); break;
+            case OPS.LOAD_ARG: push(readSlot(code[pc++])); break;
+            case OPS.STORE_ARG: writeSlot(code[pc++], pop()); break;
+            case OPS.LOAD_LOCAL: push(readSlot(code[pc++])); break;
+            case OPS.STORE_LOCAL: writeSlot(code[pc++], pop()); break;
             case OPS.POP: sp--; break;
             case OPS.DUP: push(stack[sp - 1]); break;
             case OPS.SWAP: a = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = a; break;
@@ -214,6 +225,32 @@
               if (!(key in G)) throw new ReferenceError(key + ' is not defined');
               push(G[key]);
               break;
+            case OPS.UPVAL_LOAD: push(upcells[code[pc++]].v); break;
+            case OPS.UPVAL_STORE: upcells[code[pc++]].v = pop(); break;
+            case OPS.CLOSURE:
+              cid = code[pc++];
+              var cnt = code[pc++];
+              var ucells = new Array(cnt);
+              for (var ci = 0; ci < cnt; ci++) {
+                var uk = code[pc++]; var ui = code[pc++];
+                ucells[ci] = (uk === 0) ? getCell(ui) : upcells[ui];
+              }
+              push(makeClosure(cid, ucells));
+              break;
+            case OPS.FOR_START:
+              var kind = code[pc++];
+              obj = pop();
+              if (kind === 1) obj = Object.keys(obj);
+              push(obj[Symbol.iterator]());
+              break;
+            case OPS.FOR_STEP:
+              var fslot = code[pc++];
+              var vslot = code[pc++];
+              var fit = readSlot(fslot);
+              var fres = fit.next();
+              if (fres.done) push(false);
+              else { writeSlot(vslot, fres.value); push(true); }
+              break;
             default:
               throw new Error('SAH: bad opcode ' + op + ' at pc ' + (pc - 1));
           }
@@ -234,10 +271,26 @@
     }
   }
 
-  function exec(id, args, thisArg) {
+  var miniVmId = null;
+  function setMiniId(id) { miniVmId = id; }
+
+  function makeClosure(id, ucells) {
+    return function () {
+      return exec(id, arguments, this, ucells);
+    };
+  }
+
+  function runNested(fn, args, thisArg) {
+    if (miniVmId === null) throw new Error('SAH: nested VM interpreter not registered');
+    var argArr = Array.prototype.slice.call(args || []);
+    return exec(miniVmId, [fn.nested.code, fn.nested.consts, argArr], null, null);
+  }
+
+  function exec(id, args, thisArg, upcells) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
-    var gen = run(fn, args, thisArg);
+    if (fn.nested && !fn.isAsync) return runNested(fn, args, thisArg);
+    var gen = run(fn, args, thisArg, upcells);
     if (!fn.isAsync) {
       var r = gen.next();
       if (!r.done) throw new Error('SAH: sync function yielded');
@@ -263,7 +316,8 @@
     nextId: function () { return nextId++; },
     OPS: OPS,
     keyOf: keyOf,
-    hash32: hash32
+    hash32: hash32,
+    setMiniId: setMiniId
   };
 
   root.__sah = api;

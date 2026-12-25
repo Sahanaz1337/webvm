@@ -19,3 +19,19 @@ jobs:
       - run: npm ci
       - run: node bin/sah-pack.js validate
       - run: npm test
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            examples/rust-axum/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('examples/rust-axum/Cargo.toml') }}
+      - name: cargo test (axum middleware)
+        working-directory: examples/rust-axum
+        run: cargo test
