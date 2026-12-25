@@ -28,9 +28,13 @@
   var G = (typeof globalThis !== 'undefined') ? globalThis : root;
   var registry = {};
   var nextId = 1;
+  var defense = root.__sahDefense || (typeof require === 'function' ? require('./sah-defense.js') : null);
 
   function define(id, meta) {
     registry[id] = meta;
+    if (defense && defense.register) {
+      try { defense.register(id, meta); } catch (e) { /* ignore */ }
+    }
     return id;
   }
 
@@ -328,19 +332,39 @@
   function exec(id, args, thisArg, upcells) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
-    if (fn.nested && !fn.isAsync && !fn.isGenerator) return runNested(fn, args, thisArg);
+    var t0 = defense ? defense.now() : 0;
+    var decoy = defense ? defense.beforeExec(id, fn, args) : null;
+    if (decoy !== null && decoy !== undefined) {
+      if (fn.isAsync) return Promise.resolve(decoy);
+      if (fn.isGenerator) return (function* () { return decoy; })();
+      return decoy;
+    }
+    if (fn.nested && !fn.isAsync && !fn.isGenerator) {
+      var nv = runNested(fn, args, thisArg);
+      if (defense) defense.afterExec(t0);
+      return nv;
+    }
     var gen = run(fn, args, thisArg, upcells);
-    if (fn.isGenerator) return driveGenIterator(gen);
+    if (fn.isGenerator) {
+      var it = driveGenIterator(gen);
+      if (defense) defense.afterExec(t0);
+      return it;
+    }
     if (!fn.isAsync) {
       var r = gen.next();
       if (!r.done) throw new Error('SAH: sync function yielded');
+      if (defense) defense.afterExec(t0);
       return r.value;
     }
     return new Promise(function (resolve, reject) {
       function step(method, arg) {
         var res;
         try { res = gen[method](arg); } catch (e) { reject(e); return; }
-        if (res.done) { resolve(res.value); return; }
+        if (res.done) {
+          if (defense) defense.afterExec(t0);
+          resolve(res.value);
+          return;
+        }
         Promise.resolve(res.value).then(
           function (v) { step('next', v); },
           function (e) { step('throw', e); }
@@ -357,9 +381,15 @@
     OPS: OPS,
     keyOf: keyOf,
     hash32: hash32,
-    setMiniId: setMiniId
+    setMiniId: setMiniId,
+    _getMeta: function (id) { return registry[id]; }
   };
 
-  root.__sah = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  var exposed = api;
+  if (defense && defense.init) {
+    try { exposed = defense.init(G.__SAH_DEFENSE_CONFIG__ || null, api, root.__sahGuard || null); }
+    catch (e) { exposed = api; }
+  }
+  root.__sah = exposed;
+  if (typeof module !== 'undefined' && module.exports) module.exports = exposed;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

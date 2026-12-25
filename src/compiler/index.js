@@ -909,6 +909,34 @@ function buildMeta(em, id, opts) {
     code: []
   };
 
+  // Decoy bytecode: unreachable encrypted region + plausible fake constants.
+  // Static dumping sees fake key material; decoy-mode execution runs this region.
+  const decoyCount = opts.decoyBytecode === undefined
+    ? (opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys)
+    : opts.decoyBytecode;
+  if (decoyCount > 0) {
+    const decoyOffset = em.code.length;
+    const constStart = meta.consts.length;
+    const fakeN = Math.min(decoyCount, 12);
+    for (let i = 0; i < fakeN; i++) {
+      meta.consts.push('__sah_decoy_key_' + ((i * 2654435761 + meta.id) >>> 0).toString(16) + '_' + i);
+    }
+    const dcode = [];
+    const markOp = (op) => { em.opPositions.add(em.code.length + dcode.length); dcode.push(op); };
+    for (let i = 0; i < decoyCount * 3; i++) {
+      const k = i % 6;
+      if (k === 0) { markOp(OPS.PUSH_K); dcode.push(constStart + (i % fakeN)); }
+      else if (k === 1) markOp(OPS.PUSH_UNDEF);
+      else if (k === 2) markOp(OPS.ADD);
+      else if (k === 3) markOp(OPS.POP);
+      else if (k === 4) markOp(OPS.DUP);
+      else { markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 3) % fakeN)); markOp(OPS.BIT_XOR); }
+    }
+    markOp(OPS.RET);
+    meta.decoy = { offset: decoyOffset, count: decoyCount, constStart, fakeN };
+    em.code = em.code.concat(dcode);
+  }
+
   let finalCode = em.code;
   if (opts.opcodeRandomization !== false) {
     const pr = shufflePerm(NUM_OPCODES, opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys);

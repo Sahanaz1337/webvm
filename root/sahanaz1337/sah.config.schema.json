@@ -847,6 +847,339 @@
       "path": "overrides",
       "type": "object",
       "default": {}
+    },
+    {
+      "path": "defense.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.response",
+      "type": "enum",
+      "default": "report",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.integrity.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.vmSelfDefense.integrity.mode",
+      "type": "enum",
+      "default": "decoy",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.integrity.checkInterval",
+      "type": "integer",
+      "default": 250
+    },
+    {
+      "path": "defense.vmSelfDefense.hookDetection.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.vmSelfDefense.hookDetection.mode",
+      "type": "enum",
+      "default": "report",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.hookDetection.checkInterval",
+      "type": "integer",
+      "default": 1000
+    },
+    {
+      "path": "defense.vmSelfDefense.proxyTraps.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.vmSelfDefense.proxyTraps.mode",
+      "type": "enum",
+      "default": "decoy",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.stackValidation.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.vmSelfDefense.stackValidation.mode",
+      "type": "enum",
+      "default": "report",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.stackValidation.checkInterval",
+      "type": "integer",
+      "default": 500
+    },
+    {
+      "path": "defense.vmSelfDefense.workflowDisruption.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.vmSelfDefense.workflowDisruption.mode",
+      "type": "enum",
+      "default": "decoy",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.vmSelfDefense.workflowDisruption.decoyCycles",
+      "type": "integer",
+      "default": 2
+    },
+    {
+      "path": "defense.virtualDebug.devtools.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.devtools.response",
+      "type": "enum",
+      "default": "report",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.virtualDebug.devtools.checkInterval",
+      "type": "integer",
+      "default": 500
+    },
+    {
+      "path": "defense.virtualDebug.devtools.sizeDelta",
+      "type": "integer",
+      "default": 200
+    },
+    {
+      "path": "defense.virtualDebug.breakpointNeutralization.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.breakpointNeutralization.thresholdMs",
+      "type": "integer",
+      "default": 120
+    },
+    {
+      "path": "defense.virtualDebug.breakpointNeutralization.toStringThresholdMs",
+      "type": "integer",
+      "default": 10
+    },
+    {
+      "path": "defense.virtualDebug.breakpointNeutralization.maxExecMs",
+      "type": "integer",
+      "default": 2000
+    },
+    {
+      "path": "defense.virtualDebug.breakpointNeutralization.response",
+      "type": "enum",
+      "default": "report",
+      "enum": [
+        "report",
+        "decoy",
+        "disrupt",
+        "deny"
+      ]
+    },
+    {
+      "path": "defense.virtualDebug.fingerprint.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.fingerprint.headerName",
+      "type": "string",
+      "default": "X-SA-Fp"
+    },
+    {
+      "path": "defense.virtualDebug.decoyBytecode.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.decoyBytecode.decoyCount",
+      "type": "integer",
+      "default": 16
+    },
+    {
+      "path": "defense.virtualDebug.antiLLM.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.antiLLM.requireRuntimeProof",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "defense.virtualDebug.antiLLM.maxAttestAgeMs",
+      "type": "integer",
+      "default": 90000
+    },
+    {
+      "path": "defense.virtualDebug.antiLLM.buildSecret",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "detectors.items.vmIntegrity.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.vmIntegrity.weight",
+      "type": "integer",
+      "default": 45
+    },
+    {
+      "path": "detectors.items.vmIntegrity.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.fnHook.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.fnHook.weight",
+      "type": "integer",
+      "default": 35
+    },
+    {
+      "path": "detectors.items.fnHook.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.proxyTrap.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.proxyTrap.weight",
+      "type": "integer",
+      "default": 30
+    },
+    {
+      "path": "detectors.items.proxyTrap.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.stackFrame.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.stackFrame.weight",
+      "type": "integer",
+      "default": 25
+    },
+    {
+      "path": "detectors.items.stackFrame.tier",
+      "type": "enum",
+      "default": "mid",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.devtoolsActive.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.devtoolsActive.weight",
+      "type": "integer",
+      "default": 35
+    },
+    {
+      "path": "detectors.items.devtoolsActive.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    {
+      "path": "detectors.items.antiLLM.enabled",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "path": "detectors.items.antiLLM.weight",
+      "type": "integer",
+      "default": 40
+    },
+    {
+      "path": "detectors.items.antiLLM.tier",
+      "type": "enum",
+      "default": "high",
+      "enum": [
+        "low",
+        "mid",
+        "high"
+      ]
     }
   ]
 }

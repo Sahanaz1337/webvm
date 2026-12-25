@@ -88,3 +88,9 @@
 未通过资格检查的函数保持原样执行（自动降级），保证兼容性优先。
 
 资格检查在编译器内抛出 `Unsupported` 实现，选择器捕获后跳过该函数。
+
+## 分层防御扩展（v0.7）
+
+- 编译器在每条函数真实指令序列之后追加**不可达诱饵字节码区**（`meta.decoy = { offset, count, constStart, fakeN }`），填充伪密钥常量 `__sah_decoy_key_*`；`perm` 表额外包含诱饵槽位，使静态反编译难以区分真实逻辑与诱饵。
+- 运行时 `sah-defense.js` 在 `exec` 前执行完整性/钩子/堆栈/DevTools/断点时序检查；任一策略到达 `decoy` / `disrupt` / `deny` 时切换诱饵结果，保证会话内一致但语义错误。
+- 认证头升级为 v2：`{ v: 2, b: bits, t: Date.now(), fph: fingerprint, r: runtimeProof, d?: 1 }`。服务端 `createGuardFromConfig` 按 `defense.virtualDebug.antiLLM.requireRuntimeProof` 与 `protocol.token.bind.fingerprint` 校验运行时证明、时效与指纹绑定。

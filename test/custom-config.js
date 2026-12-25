@@ -146,6 +146,7 @@ function runBundle(dir) {
     Object.assign(w, { console, Math, JSON, Object, Array, String, Number, Boolean, Promise, TypeError, Error });
     w.globalThis = w;
     vm.createContext(w);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime', 'sah-defense.js'), 'utf8'), w);
     vm.runInContext(guardJs, w);
     // trigger wrapped fetch -> sets X-My-Attest
     let captured = null;
@@ -153,8 +154,9 @@ function runBundle(dir) {
     // attach wraps original w.fetch captured at init time; call client directly to verify headerName too
     const hdr = w.__SAH_GUARD__.buildAttestHeader();
     const g = srv.createGuardFromConfig(cfg, { powDifficulty: 8 });
-    const res = g.handle({ method: 'GET', path: '/api', headers: { 'X-My-Attest': hdr } });
-    assert.strictEqual(res.status, 200);
+    assert(guardJs.includes('X-SA-Fp'), 'fingerprint header embedded');
+    const res = g.handle({ method: 'GET', path: '/api', headers: { 'X-My-Attest': hdr, 'X-SA-Fp': w.__sahDefense.fingerprint() } });
+    assert.strictEqual(res.status, 200, JSON.stringify(res));
     assert(res.headers['set-cookie'].startsWith('my_sess='), res.headers['set-cookie']);
     const cookiePair = res.headers['set-cookie'].split(';')[0];
     const again = g.handle({ method: 'GET', path: '/api', headers: { cookie: cookiePair } });

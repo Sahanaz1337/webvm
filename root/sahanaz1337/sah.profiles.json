@@ -13,7 +13,8 @@
       "detectors.mode": "off",
       "protocol.pow.enabled": false,
       "protocol.token.ttlSeconds": 86400,
-      "shell.integrity.enabled": false
+      "shell.integrity.enabled": false,
+      "defense.enabled": false
     },
     "basic": {
       "vm.coverage": 0.3,
@@ -31,9 +32,26 @@
       "detectors.items.behaviorEntropy.enabled": false,
       "protocol.token.ttlSeconds": 1800,
       "protocol.pow.baseDifficulty": 16,
-      "protocol.pow.maxDifficulty": 20
+      "protocol.pow.maxDifficulty": 20,
+      "defense.enabled": true,
+      "defense.response": "report",
+      "defense.vmSelfDefense.integrity.mode": "report",
+      "defense.vmSelfDefense.proxyTraps.mode": "report",
+      "defense.vmSelfDefense.workflowDisruption.mode": "report",
+      "defense.virtualDebug.antiLLM.requireRuntimeProof": false
     },
-    "standard": {},
+    "standard": {
+      "defense.enabled": true,
+      "defense.response": "decoy",
+      "defense.vmSelfDefense.integrity.mode": "decoy",
+      "defense.vmSelfDefense.hookDetection.mode": "report",
+      "defense.vmSelfDefense.proxyTraps.mode": "decoy",
+      "defense.vmSelfDefense.workflowDisruption.mode": "decoy",
+      "defense.virtualDebug.devtools.response": "report",
+      "defense.virtualDebug.breakpointNeutralization.response": "report",
+      "defense.virtualDebug.antiLLM.enabled": true,
+      "defense.virtualDebug.antiLLM.requireRuntimeProof": true
+    },
     "strong": {
       "vm.coverage": 0.85,
       "vm.scoreThreshold": 10,
@@ -42,7 +60,18 @@
       "protocol.token.ttlSeconds": 600,
       "protocol.token.bind.ipPrefix": true,
       "protocol.pow.baseDifficulty": 20,
-      "protocol.pow.maxDifficulty": 26
+      "protocol.pow.maxDifficulty": 26,
+      "defense.enabled": true,
+      "defense.response": "decoy",
+      "defense.vmSelfDefense.integrity.mode": "decoy",
+      "defense.vmSelfDefense.hookDetection.mode": "decoy",
+      "defense.vmSelfDefense.proxyTraps.mode": "decoy",
+      "defense.vmSelfDefense.stackValidation.mode": "decoy",
+      "defense.vmSelfDefense.workflowDisruption.mode": "disrupt",
+      "defense.virtualDebug.devtools.response": "decoy",
+      "defense.virtualDebug.breakpointNeutralization.response": "decoy",
+      "defense.virtualDebug.antiLLM.enabled": true,
+      "defense.virtualDebug.antiLLM.requireRuntimeProof": true
     },
     "max": {
       "vm.coverage": 1.0,
@@ -58,7 +87,18 @@
       "protocol.token.bind.ipPrefix": true,
       "protocol.pow.baseDifficulty": 22,
       "protocol.pow.maxDifficulty": 28,
-      "server.edgeFingerprint.enabled": true
+      "server.edgeFingerprint.enabled": true,
+      "defense.enabled": true,
+      "defense.response": "decoy",
+      "defense.vmSelfDefense.integrity.mode": "decoy",
+      "defense.vmSelfDefense.hookDetection.mode": "decoy",
+      "defense.vmSelfDefense.proxyTraps.mode": "decoy",
+      "defense.vmSelfDefense.stackValidation.mode": "decoy",
+      "defense.vmSelfDefense.workflowDisruption.mode": "disrupt",
+      "defense.virtualDebug.devtools.response": "deny",
+      "defense.virtualDebug.breakpointNeutralization.response": "decoy",
+      "defense.virtualDebug.antiLLM.enabled": true,
+      "defense.virtualDebug.antiLLM.requireRuntimeProof": true
     }
   }
 }

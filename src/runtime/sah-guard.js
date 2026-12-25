@@ -8,7 +8,9 @@
   var DEFAULT_WEIGHTS = {
     webdriver: 30, headlessUA: 30, plugins: 10, isTrusted: 15, envConsistency: 20,
     cdp: 35, stealthOverride: 25, behaviorEntropy: 25,
-    devtools: 40, debuggerTiming: 30, stackCheck: 20
+    devtools: 40, debuggerTiming: 30, stackCheck: 20,
+    vmIntegrity: 45, fnHook: 35, proxyTrap: 30, stackFrame: 25,
+    devtoolsActive: 35, antiLLM: 40
   };
 
   function nativeStr(fn) {
@@ -80,21 +82,45 @@
       return { hit: suspicious };
     },
     devtools: function (w) {
+      var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+      if (d && d.opt && d.opt('virtualDebug.devtools.enabled')) {
+        return { hit: !!d.devtoolsOpen() || !!(d.state && d.state.hits.devtoolsActive) };
+      }
       var outer = (w.outerWidth || 0) - (w.innerWidth || 0);
       var outerH = (w.outerHeight || 0) - (w.innerHeight || 0);
       return { hit: outer > 200 || outerH > 200 };
     },
     debuggerTiming: function () {
-      // Deliberately opt-in (high false positive). Returns false in passive mode.
+      var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+      if (d && d.state && d.state.hits.debuggerTiming) return { hit: true };
       return { hit: false };
     },
     stackCheck: function (w) {
+      var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+      if (d && d.state && d.state.hits.stackFrame) return { hit: true };
       try {
         var s = new Error().stack || '';
         return { hit: /eval at |anonymous\(\)|debugger/.test(s) };
       } catch (e) { return { hit: false }; }
-    }
+    },
+    // VM self-defense bits (from sah-defense.js when loaded)
+    vmIntegrity: function () { return { hit: hitOf('vmIntegrity') }; },
+    fnHook: function () { return { hit: hitOf('fnHook') }; },
+    proxyTrap: function () { return { hit: hitOf('proxyTrap') }; },
+    stackFrame: function () { return { hit: hitOf('stackFrame') }; },
+    devtoolsActive: function () { return { hit: hitOf('devtoolsActive') }; },
+    antiLLM: function () { return { hit: hitOf('antiLLM') || !!(defenseState() && defenseState().decoy) }; }
   };
+
+  function defenseState() {
+    var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+    return d && d.state ? d.state : null;
+  }
+
+  function hitOf(name) {
+    var s = defenseState();
+    return !!(s && s.hits && s.hits[name]);
+  }
 
   function runDetectors(w, enabledMap, weights) {
     var bits = {};
@@ -123,9 +149,16 @@
     var enabledMap = opts.enabledMap || null;
     var weights = opts.weights || DEFAULT_WEIGHTS;
     var headerName = opts.headerName || 'X-SA-Attest';
+    var fpName = opts.fingerprintHeader || 'X-SA-Fp';
+    var requireProof = opts.requireRuntimeProof !== false;
+    var defenseCfg = opts.defenseConfig || null;
     var state = { attested: false, inflight: false, localScore: 0 };
 
     function collect() {
+      var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+      if (d) {
+        try { d.checkIntegrity(false); d.checkHooks(false); d.checkStack(false); d.devtoolsOpen(); } catch (e) { /* deny throws intentionally */ }
+      }
       var res = runDetectors(w, enabledMap, weights);
       state.localScore = res.localScore;
       return res.bits;
@@ -152,25 +185,42 @@
 
     function buildAttestHeader() {
       var bits = collect();
-      var payload = JSON.stringify({ v: 1, b: bits, t: Date.now() });
-      return toB64Url(payload);
+      var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+      var payload = {
+        v: 2,
+        b: bits,
+        t: Date.now(),
+        fph: d ? d.fingerprint() : undefined
+      };
+      if (d && requireProof && (!defenseCfg || !defenseCfg.virtualDebug || !defenseCfg.virtualDebug.antiLLM || defenseCfg.virtualDebug.antiLLM.enabled !== false)) {
+        payload.r = d.runtimeProof();
+      }
+      if (d && d.state && d.state.decoy) payload.d = 1;
+      return toB64Url(JSON.stringify(payload));
+    }
+
+    function setHeader(headers, name, value) {
+      try {
+        if (headers && headers.set) headers.set(name, value);
+        else {
+          var h = Object.assign({}, headers || {});
+          h[name] = value;
+          return h;
+        }
+        return headers;
+      } catch (e) { return headers; }
     }
 
     function attach(originalFetch) {
       if (typeof originalFetch !== 'function' || w.__sah_fetch_wrapped) return originalFetch;
-      var self = this;
       function wrappedFetch(input, init) {
         init = init ? Object.assign({}, init) : {};
         if (!state.attested && !state.inflight) {
           state.inflight = true;
-          var headers = init.headers || {};
           try {
-            if (headers.set) headers.set(headerName, buildAttestHeader());
-            else {
-              var h = Object.assign({}, headers);
-              h[headerName] = buildAttestHeader();
-              init.headers = h;
-            }
+            var d = (typeof root !== 'undefined' && root.__sahDefense) ? root.__sahDefense : null;
+            if (d && fpName) init.headers = setHeader(init.headers, fpName, d.fingerprint());
+            init.headers = setHeader(init.headers, headerName, buildAttestHeader());
             state.attested = true;
           } catch (e) { state.attested = true; }
           state.inflight = false;

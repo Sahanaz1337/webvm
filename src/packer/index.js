@@ -68,11 +68,16 @@ function pack(opts) {
       const code = fs.readFileSync(srcPath, 'utf8');
       let outCode = code;
       if (vmEnabled) {
+        const isa = config.vm.isa || {};
+        const dbg = config.defense && config.defense.virtualDebug ? config.defense.virtualDebug : {};
+        const decoyOn = isa.handlerDecoys !== false && (!dbg.decoyBytecode || dbg.decoyBytecode.enabled !== false);
+        const decoyCount = decoyOn ? (typeof isa.handlerDecoys === 'number' ? isa.handlerDecoys : 16) : 0;
         const res = compileSource(code, {
           startId: nextId,
           nestedVM: !!(config.vm.nested && config.vm.nested.enabled),
-          opcodeRandomization: config.vm.isa ? config.vm.isa.opcodeRandomization : true,
-          handlerDecoys: config.vm.isa ? config.vm.isa.handlerDecoys : true,
+          opcodeRandomization: isa.opcodeRandomization !== false,
+          handlerDecoys: decoyCount,
+          decoyBytecode: decoyCount,
           fileName: relPosix,
           selector: {
             include: config.vm.include || [],
@@ -121,7 +126,14 @@ function pack(opts) {
   const blake3Path = path.resolve(__dirname, '..', 'crypto', 'blake3.js');
   let runtimeSrc = '';
   if (needRuntime) {
-    runtimeSrc = fs.readFileSync(blake3Path, 'utf8') + '\n' + fs.readFileSync(runtimePath, 'utf8');
+    const defensePath = path.resolve(__dirname, '..', 'runtime', 'sah-defense.js');
+    const defenseCfg = config.defense || null;
+    const poly = config.shell && config.shell.loaderStub && config.shell.loaderStub.polymorphicPerBuild;
+    const buildTag = poly ? '/* sah-build-' + crypto.randomBytes(8).toString('hex') + ' */\n' : '';
+    runtimeSrc = buildTag + fs.readFileSync(blake3Path, 'utf8') + '\n' +
+      fs.readFileSync(defensePath, 'utf8') + '\n' +
+      'var __SAH_DEFENSE_CONFIG__ = ' + JSON.stringify(defenseCfg) + ';\n' +
+      fs.readFileSync(runtimePath, 'utf8');
     const needsMini = definitions.some((d) => d.nested);
     let miniLine = '';
     if (needsMini) {
@@ -142,7 +154,9 @@ function pack(opts) {
     const guardSrc = fs.readFileSync(path.resolve(__dirname, '..', 'runtime', 'sah-guard.js'), 'utf8');
     const dm = detectorConfigMaps(config);
     const headerName = (config.protocol && config.protocol.attest && config.protocol.attest.header) || 'X-SA-Attest';
-    const autoInit = `\n;(function(){if(typeof window==='undefined'||!window.__sahGuard)return;window.__SAH_GUARD__=window.__sahGuard.createClient(window,{enabledMap:${JSON.stringify(dm.enabledMap)},weights:${JSON.stringify(dm.weights)},headerName:${JSON.stringify(headerName)}});window.__sahGuard.startSampling(window);window.__SAH_GUARD__.attach(window.fetch);})();`;
+    const fpHeader = (config.protocol && config.protocol.fingerprintHeader && config.protocol.fingerprintHeader.enabled !== false && config.protocol.fingerprintHeader.name) || 'X-SA-Fp';
+    const antiLLM = (config.defense && config.defense.virtualDebug && config.defense.virtualDebug.antiLLM) || {};
+    const autoInit = `\n;(function(){if(typeof window==='undefined'||!window.__sahGuard)return;window.__SAH_GUARD__=window.__sahGuard.createClient(window,{enabledMap:${JSON.stringify(dm.enabledMap)},weights:${JSON.stringify(dm.weights)},headerName:${JSON.stringify(headerName)},fingerprintHeader:${JSON.stringify(fpHeader)},requireRuntimeProof:${antiLLM.enabled !== false},defenseConfig:${JSON.stringify(config.defense || null)}});window.__sahGuard.startSampling(window);window.__SAH_GUARD__.attach(window.fetch);})();`;
     fs.writeFileSync(path.join(output, 'sah-guard.js'), guardSrc + autoInit, 'utf8');
   }
 

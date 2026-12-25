@@ -1,6 +1,6 @@
 {
   "name": "webvm",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Sahanaz WebVM — universal front-end protector: JS bytecode VM virtualization, encrypted chunk shell, low-request anti-crawl attestation.",
   "license": "CC0-1.0",
   "bin": {
@@ -12,7 +12,7 @@
   "scripts": {
     "validate": "node bin/sah-pack.js validate",
     "ui": "node bin/sah-pack.js ui",
-    "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js",
+    "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js && node test/defense.js",
     "test:e2e": "node test/e2e.js"
   },
   "files": [

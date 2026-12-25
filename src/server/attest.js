@@ -54,12 +54,19 @@ function verifyToken(publicKeyPem, token) {
   return claims;
 }
 
-function decodeAttest(header) {
+function decodeAttestFull(header) {
   if (!header) return null;
-  const s = String(header).replace(/-/g, '+').replace(/_/g, '/');
-  const obj = JSON.parse(Buffer.from(s, 'base64').toString('utf8'));
-  if (!obj || typeof obj.b !== 'object') return null;
-  return obj.b;
+  try {
+    const s = String(header).replace(/-/g, '+').replace(/_/g, '/');
+    const obj = JSON.parse(Buffer.from(s, 'base64').toString('utf8'));
+    if (!obj || typeof obj.b !== 'object') return null;
+    return obj;
+  } catch (e) { return null; }
+}
+
+function decodeAttest(header) {
+  const obj = decodeAttestFull(header);
+  return obj ? obj.b : null;
 }
 
 // PoW: nonce = ts.rand.mac; mac = HMAC_SHA256(hmacKey, ts.rand).slice(0,32).
@@ -117,6 +124,10 @@ function createGuard(opts = {}) {
   const cookieName = opts.cookieName || '__sa_t';
   const cookieSuffix = `; Path=/; HttpOnly; SameSite=${opts.sameSite || 'Lax'}${opts.secure === false ? '' : '; Secure'}; Max-Age=${ttl}`;
   const headerName = opts.headerName || 'X-SA-Attest';
+  const requireRuntimeProof = !!opts.requireRuntimeProof;
+  const maxAttestAgeMs = opts.maxAttestAgeMs || 90000;
+  const bindFingerprint = !!opts.bindFingerprint;
+  const fingerprintHeader = opts.fingerprintHeader || 'X-SA-Fp';
   const buckets = new Map();
   const usedJti = new Set();
 
@@ -163,9 +174,25 @@ function createGuard(opts = {}) {
     }
 
     // No valid token: attest header present?
-    const attest = decodeAttest(headers[headerName] || headers[headerName.toLowerCase()]);
-    if (attest) {
-      const score = computeServerScore(attest, weights); // server recomputes, ignores client score
+    const rawAttest = decodeAttestFull(headers[headerName] || headers[headerName.toLowerCase()]);
+    if (rawAttest) {
+      const attest = rawAttest.b;
+      // Anti-LLM / anti-CDP: static-only analysis cannot produce a live runtime proof,
+      // fresh browser timestamp and matching environment fingerprint header.
+      if (requireRuntimeProof) {
+        const age = Date.now() - Number(rawAttest.t);
+        if (typeof rawAttest.r !== 'string' || rawAttest.r.length < 16 || !(age >= -maxAttestAgeMs && age <= maxAttestAgeMs)) {
+          return { status: 403, headers: {}, body: { error: 'runtime_proof_required' }, decision: 'deny' };
+        }
+      }
+      if (bindFingerprint) {
+        const fp = headers[fingerprintHeader] || headers[fingerprintHeader.toLowerCase()];
+        if (!rawAttest.fph || !fp || String(fp) !== String(rawAttest.fph)) {
+          return { status: 403, headers: {}, body: { error: 'fingerprint_mismatch' }, decision: 'deny' };
+        }
+      }
+      let score = computeServerScore(attest, weights); // server recomputes, ignores client score
+      if (rawAttest.d) score = Math.max(score, riskThresholds.high); // client VM self-defense tripped
       const level = riskLevel(score, riskThresholds);
       if (level === 'high' || level === 'critical') {
         const ch = issueChallenge(hmacKey, powDifficulty);
@@ -223,6 +250,9 @@ function createGuardFromConfig(cfg = {}, opts = {}) {
   for (const [k, v] of Object.entries(items)) if (typeof v.weight === 'number') weights[k] = v.weight;
   const p = cfg.protocol || {};
   const t = p.token || {};
+  const aa = cfg.defense && cfg.defense.virtualDebug ? cfg.defense.virtualDebug.antiLLM || {} : {};
+  const rl = cfg.server && cfg.server.rateLimit ? cfg.server.rateLimit : {};
+  const fpEnabled = p.fingerprintHeader && p.fingerprintHeader.enabled !== false;
   return createGuard(Object.assign({
     weights: Object.keys(weights).length ? Object.assign({}, DEFAULT_WEIGHTS, weights) : DEFAULT_WEIGHTS,
     ttlSeconds: t.ttlSeconds || 600,
@@ -232,11 +262,17 @@ function createGuardFromConfig(cfg = {}, opts = {}) {
     headerName: (p.attest && p.attest.header) || 'X-SA-Attest',
     powDifficulty: (p.pow && p.pow.baseDifficulty) || 12,
     risk: p.risk || undefined,
-    response: p.response || undefined
+    response: p.response || undefined,
+    requireRuntimeProof: aa.enabled !== false && aa.requireRuntimeProof !== false,
+    maxAttestAgeMs: aa.maxAttestAgeMs || 90000,
+    bindFingerprint: !!(t.bind && t.bind.fingerprint) && !!fpEnabled,
+    fingerprintHeader: (p.fingerprintHeader && p.fingerprintHeader.name) || 'X-SA-Fp',
+    tokenLimit: rl.perTokenPerMinute || 120,
+    ipLimit: rl.perIpPerMinute || 240
   }, opts));
 }
 
 module.exports = {
   generateKeys, signToken, verifyToken, computeServerScore, riskLevel,
-  solvePow, verifyPow, createGuard, createGuardFromConfig, decodeAttest, leadingZeros, countLeadingZeroBits
+  solvePow, verifyPow, createGuard, createGuardFromConfig, decodeAttest, decodeAttestFull, leadingZeros, countLeadingZeroBits
 };

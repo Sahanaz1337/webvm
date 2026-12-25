@@ -65,6 +65,20 @@ function resolveConfigObject(userCfg = {}, opts = {}) {
 
   base.strength = strength;
   if (userCfg.locale) base.locale = userCfg.locale;
+
+  // Harmonize legacy/related toggles with the layered defense block
+  if (base.defense) {
+    if (base.ast && base.ast.selfDefending && base.ast.selfDefending.enabled === false) {
+      base.defense.enabled = false;
+    }
+    if (base.vm && base.vm.antiDebugTiming && base.vm.antiDebugTiming.enabled === true) {
+      base.defense.virtualDebug.breakpointNeutralization.enabled = true;
+    }
+    if (base.protocol && base.protocol.fingerprintHeader) {
+      base.defense.virtualDebug.fingerprint.headerName = base.protocol.fingerprintHeader.name || 'X-SA-Fp';
+      if (base.protocol.fingerprintHeader.enabled === false) base.defense.virtualDebug.fingerprint.enabled = false;
+    }
+  }
   return base;
 }
 

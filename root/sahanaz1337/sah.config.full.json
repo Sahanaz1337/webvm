@@ -157,6 +157,36 @@
         "enabled": false,
         "weight": 20,
         "tier": "high"
+      },
+      "vmIntegrity": {
+        "enabled": true,
+        "weight": 45,
+        "tier": "high"
+      },
+      "fnHook": {
+        "enabled": true,
+        "weight": 35,
+        "tier": "mid"
+      },
+      "proxyTrap": {
+        "enabled": true,
+        "weight": 30,
+        "tier": "mid"
+      },
+      "stackFrame": {
+        "enabled": true,
+        "weight": 25,
+        "tier": "mid"
+      },
+      "devtoolsActive": {
+        "enabled": true,
+        "weight": 35,
+        "tier": "high"
+      },
+      "antiLLM": {
+        "enabled": true,
+        "weight": 40,
+        "tier": "high"
       }
     }
   },
@@ -236,5 +266,64 @@
       "enabled": false
     }
   },
-  "overrides": {}
+  "overrides": {},
+  "defense": {
+    "enabled": true,
+    "response": "decoy",
+    "vmSelfDefense": {
+      "integrity": {
+        "enabled": true,
+        "mode": "decoy",
+        "checkInterval": 250
+      },
+      "hookDetection": {
+        "enabled": true,
+        "mode": "report",
+        "checkInterval": 1000
+      },
+      "proxyTraps": {
+        "enabled": true,
+        "mode": "decoy"
+      },
+      "stackValidation": {
+        "enabled": true,
+        "mode": "report",
+        "checkInterval": 500
+      },
+      "workflowDisruption": {
+        "enabled": true,
+        "mode": "decoy",
+        "decoyCycles": 2
+      }
+    },
+    "virtualDebug": {
+      "devtools": {
+        "enabled": true,
+        "response": "report",
+        "checkInterval": 500,
+        "sizeDelta": 200
+      },
+      "breakpointNeutralization": {
+        "enabled": true,
+        "thresholdMs": 120,
+        "toStringThresholdMs": 10,
+        "maxExecMs": 2000,
+        "response": "report"
+      },
+      "fingerprint": {
+        "enabled": true,
+        "headerName": "X-SA-Fp"
+      },
+      "decoyBytecode": {
+        "enabled": true,
+        "decoyCount": 16
+      },
+      "antiLLM": {
+        "enabled": true,
+        "requireRuntimeProof": true,
+        "maxAttestAgeMs": 90000,
+        "buildSecret": ""
+      }
+    }
+  }
 }
