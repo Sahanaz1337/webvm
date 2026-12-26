@@ -44,7 +44,8 @@ jobs:
       - run: npm run test:integration
 
   browsers:
-    runs-on: ubuntu-latest
+    # Match the OS supported by the pinned browser binaries.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
