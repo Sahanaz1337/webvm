@@ -213,6 +213,8 @@
         "checkInterval": 500
       },
       "workflowDisruption": {
+        "enabled": true,
+        "mode": "decoy",
         "decoyCycles": 2
       }
     },

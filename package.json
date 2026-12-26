@@ -14,7 +14,7 @@
     "ui": "node bin/sah-pack.js ui",
     "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js && node test/defense.js && npm run test:tooling",
     "test:e2e": "node test/e2e.js",
-    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js test/build.js test/panel-ui.js test/verify.js test/schema.js test/attestation.js test/coverage.js test/capabilities.js test/language-compat.js test/observable-behavior.js test/native-edge.js test/execution.js test/call-semantics.js test/client-diagnostics.js test/request-context.js test/server-options.js",
+    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js test/build.js test/panel-ui.js test/verify.js test/schema.js test/attestation.js test/coverage.js test/capabilities.js test/language-compat.js test/observable-behavior.js test/native-edge.js test/execution.js test/call-semantics.js test/handler-variants.js test/client-diagnostics.js test/request-context.js test/server-options.js",
     "test:integration": "npm --prefix integration run typecheck && npm --prefix integration test",
     "bench": "node scripts/benchmark.js"
   },

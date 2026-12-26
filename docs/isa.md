@@ -108,3 +108,9 @@
 ## 相邻指令合并
 
 `vm.isa.superOps` 启用时，解释器可以把 `LOAD_LOCAL` 和紧随的 `GET_PROP`、`LOAD_LOCAL`、`PUSH_K` 或 `RET` 放在同一次分发中执行。合并仅在执行时进行，保持指令编号、求值顺序和异常所在的指令位置。`__sah.executionStats().fusedPairs` 记录实际合并次数。
+
+## 随机 handler 变体与诱饵字节码
+
+`vm.isa.handlerVariants`（1 至 8）为每个语义操作码分配多套随机局部编号，并在编译发射指令时随机选择变体索引写入 `meta.vmap`。解释器解码后按变体索引分派至语义等价的独立 handler 实现，`__sah.executionStats().variantHits` 与各引擎的 `variantHits` 统计实际执行的变体指令分布。
+
+启用 `defense.virtualDebug.decoyBytecode.enabled` 且发生诱饵响应时，运行时会解密并从 `meta.decoy.offset` 起真实执行栈安全的诱饵字节码区域（单层和嵌套定义均保留该区域），并由 `workflowDisruption.mode` 决定输出会话一致诱饵（`decoy`）、动态漂移与探测面污染（`disrupt`）或硬中断拒绝（`deny`）。`__sah.executionStats()` 中的 `decoyExecutions` 与 `decoySteps` 记录实际执行的诱饵次数与步数。

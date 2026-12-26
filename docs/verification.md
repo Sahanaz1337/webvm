@@ -63,18 +63,18 @@ Node 18、20、22、24 每版通过 252 项检查。另有 22 项集成测试。
 
 ## 旧版 max 的 8 项预设
 
-对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。0.13.0 接入其中 2 项执行设置。0.14.0 为 2 个字段提供了限定用途，旧的随机处理器和全局假结果模式均未实现。下表中的请求测试使用 Node 参考服务端。
+对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，从 `max` 移除的 8 项赋值现已全部完成并接入构建与运行时。下表汇总各项实测状态。
 
-| 字段 | 0.10.0 值 | 0.15.0 实测或状态 |
+| 字段 | 0.10.0 值 | 当前实测状态 |
 | --- | --- | --- |
 | `protocol.token.bind.ipPrefix` | `true` | 同网段通过，跨网段拒绝。缺少地址时拒绝签票。覆盖 IPv4、IPv6 和 IPv4 映射地址 |
 | `server.edgeFingerprint.enabled` | `true` | 宿主标记缺失时拒绝签票，标记变更时拒绝首次请求和后续 Cookie 请求 |
 | `protocol.pow.maxDifficulty` | `28` | 通过上限校验，越界则配置解析失败。严格模式下不发挑战，兼容模式才使用挑战难度 |
 | `vm.isa.enginePoolSize` | `8` | 8 个同步引擎轮换执行 16 次，每个独立解码一次、复用缓存一次，均执行了指令 |
-| `vm.isa.handlerVariants` | `8` | 仅有按实参数量区分的 8 条调用路径，原定的随机处理器变体未实现 |
+| `vm.isa.handlerVariants` | `8` | 编译期为每条语义操作码分配 8 个随机局部编号与 `vmap`，运行期按变体分派至 8 套语义等价 handler，并保留按实参数量特化的 8 条调用路径；[变体测试](https://github.com/Sahanaz1337/webvm/blob/main/test/handler-variants.js)覆盖 1/3/6/8 变体与 `vmap` 篡改检测 |
 | `vm.isa.superOps` | `true` | 四种相邻指令合并均有独立计数，关闭后四项均为零 |
-| `defense.response` | `decoy` | 支持全局诊断，`max` 使用 `report`，旧值产生迁移提示 |
-| `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 旧键，未实现此模式 |
+| `defense.response` | `decoy` | 支持 `perCheck` / `report` / `warn` / `decoy` / `disrupt` / `deny`；`max` 启用全局 `decoy`，命中后真实执行加密诱饵字节码区域（单层与嵌套均保留 `meta.decoy`）并返回类型保真仿真结果，同时保持显式 `report` 单项不误伤合法脚本 |
+| `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 恢复 `workflowDisruption.enabled` 与 `mode`（`report` / `decoy` / `disrupt` / `deny`）；`strong` 与 `max` 默认 `disrupt`，触发后执行动态熵漂移、多轮诱饵混淆及移动靶探测面污染 |
 
 `vm.isa.metamorphic`、`vm.isa.threadedDispatch`、`vm.isa.keyedDispatch`、`vm.registers.indexXor`、`vm.registers.valueXor`、`shell.chunkEncryption.*` 和 `shell.nestedVm.*` 也仍是旧字段。实际嵌套选项为 `vm.nested.enabled`。所有旧键都保留在字段表内，普通校验报告 `ignored`，严格校验失败。
 

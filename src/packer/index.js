@@ -81,6 +81,7 @@ function render(build, output, options) {
           startId: nextId,
           nestedVM: !!(config.vm.nested && config.vm.nested.enabled),
           opcodeRandomization: isa.opcodeRandomization !== false,
+          handlerVariants: isa.handlerVariants,
           handlerDecoys: decoyCount,
           decoyBytecode: decoyCount,
           fileName: relPosix,
@@ -190,7 +191,8 @@ function render(build, output, options) {
     if (needsMini) {
       const { buildMiniVmDefinition } = require('../compiler');
       const miniMeta = buildMiniVmDefinition(nextId, {
-        opcodeRandomization: config.vm.isa ? config.vm.isa.opcodeRandomization : true
+        opcodeRandomization: config.vm.isa ? config.vm.isa.opcodeRandomization : true,
+        handlerVariants: config.vm.isa ? config.vm.isa.handlerVariants : 1
       });
       nextId = miniMeta.id + 1;
       definitions.push(miniMeta);

@@ -224,10 +224,15 @@ test('max / numeric updates, receiver evaluation order and constructor calls', a
     expect(await observe(page, output)).toEqual(expected);
     const stats = await page.evaluate(() => globalThis.__sah.executionStats());
     expect(stats.handlerVariants).toBe(8);
+    expect(stats.variantHits.length).toBe(8);
+    expect(stats.variantHits.every(count => count > 0)).toBe(true);
     expect(stats.callHandlers.plain[1]).toBeGreaterThan(0);
     expect(stats.callHandlers.method[2]).toBeGreaterThan(0);
     expect(stats.callHandlers.construct[2]).toBeGreaterThan(0);
-    expect(await page.evaluate(() => globalThis.__sahDefense.snapshot().response)).toBe('report');
+    const defense = await page.evaluate(() => globalThis.__sahDefense.snapshot());
+    expect(defense.response).toBe('decoy');
+    expect(defense.workflowDisruption.enabled).toBe(true);
+    expect(defense.workflowDisruption.mode).toBe('disrupt');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

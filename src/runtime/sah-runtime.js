@@ -86,44 +86,211 @@
 
   // Each engine owns its registered program cache, instruction decoder,
   // frame and counters. Only immutable function definitions are shared.
+  var execution = typeof __SAH_EXECUTION_OPTIONS__ === 'undefined' ? {} : __SAH_EXECUTION_OPTIONS__;
+  var capacity = execution && execution.enginePoolSize;
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 32) capacity = 1;
+  var superOps = !!(execution && execution.superOps === true);
+
+  // Randomized opcode handler variants (1..8) plus arity-specialized call paths.
+  var variants = execution && execution.handlerVariants;
+  if (!Number.isInteger(variants) || variants < 1 || variants > 8) variants = 1;
+  var variantHits = new Array(variants).fill(0);
+  var decoyExecutions = 0;
+  var decoySteps = 0;
+
+  var BIN_TABLE = [
+    function (a, b) { return a + b; },
+    function (a, b) { return a - b; },
+    function (a, b) { return a * b; },
+    function (a, b) { return a / b; },
+    function (a, b) { return a % b; },
+    function (a, b) { return Math.pow(a, b); },
+    function (a, b) { return a & b; },
+    function (a, b) { return a | b; },
+    function (a, b) { return a ^ b; },
+    function (a, b) { return a << b; },
+    function (a, b) { return a >> b; },
+    function (a, b) { return a >>> b; },
+    function (a, b) { return a < b; },
+    function (a, b) { return a > b; },
+    function (a, b) { return a <= b; },
+    function (a, b) { return a >= b; },
+    function (a, b) { return a == b; },
+    function (a, b) { return a != b; },
+    function (a, b) { return a === b; },
+    function (a, b) { return a !== b; },
+    function (a, b) { return a in b; },
+    function (a, b) { return a instanceof b; }
+  ];
+  var BIN_REV = BIN_TABLE.slice().reverse();
+  var BIN_XOR = new Array(32);
+  var BIN_ROT = new Array(22);
+  var BIN_BUCKETS = [{}, {}, {}, {}];
+  for (var bi = 0; bi < BIN_TABLE.length; bi++) {
+    var bop = OPS.ADD + bi;
+    BIN_XOR[(bop ^ 0x15) & 31] = BIN_TABLE[bi];
+    BIN_ROT[(bi + 7) % 22] = BIN_TABLE[bi];
+    BIN_BUCKETS[bop & 3][bop >> 2] = BIN_TABLE[bi];
+  }
+
+  var UNARY_TABLE = [
+    function (a) { return -a; },
+    function (a) { return !a; },
+    function (a) { return ~a; },
+    function (a) { return typeof a; },
+    function () { return undefined; }
+  ];
+  var UNARY_REV = UNARY_TABLE.slice().reverse();
+
+  function evalBinSwitch(op, a, b) {
+    switch (op) {
+      case OPS.ADD: return a + b;
+      case OPS.SUB: return a - b;
+      case OPS.MUL: return a * b;
+      case OPS.DIV: return a / b;
+      case OPS.MOD: return a % b;
+      case OPS.POW: return Math.pow(a, b);
+      case OPS.BIT_AND: return a & b;
+      case OPS.BIT_OR: return a | b;
+      case OPS.BIT_XOR: return a ^ b;
+      case OPS.SHL: return a << b;
+      case OPS.SHR: return a >> b;
+      case OPS.USHR: return a >>> b;
+      case OPS.LT: return a < b;
+      case OPS.GT: return a > b;
+      case OPS.LE: return a <= b;
+      case OPS.GE: return a >= b;
+      case OPS.EQ: return a == b;
+      case OPS.NEQ: return a != b;
+      case OPS.SEQ: return a === b;
+      case OPS.SNEQ: return a !== b;
+      case OPS.IN: return a in b;
+      case OPS.INSTANCEOF: return a instanceof b;
+    }
+  }
+
+  function evalBinTree(op, a, b) {
+    if (op < OPS.LT) {
+      if (op < OPS.BIT_AND) {
+        if (op <= OPS.MUL) return op === OPS.ADD ? a + b : op === OPS.SUB ? a - b : a * b;
+        return op === OPS.DIV ? a / b : op === OPS.MOD ? a % b : Math.pow(a, b);
+      }
+      if (op <= OPS.BIT_XOR) return op === OPS.BIT_AND ? a & b : op === OPS.BIT_OR ? a | b : a ^ b;
+      return op === OPS.SHL ? a << b : op === OPS.SHR ? a >> b : a >>> b;
+    }
+    if (op < OPS.SEQ) {
+      if (op <= OPS.LE) return op === OPS.LT ? a < b : op === OPS.GT ? a > b : a <= b;
+      return op === OPS.GE ? a >= b : op === OPS.EQ ? a == b : a != b;
+    }
+    if (op <= OPS.SNEQ) return op === OPS.SEQ ? a === b : a !== b;
+    return op === OPS.IN ? a in b : a instanceof b;
+  }
+
+  function makeVariant(vid) {
+    var binFns = [
+      function (op, st, sp) { var b = st[--sp], a = st[--sp]; st[sp++] = evalBinSwitch(op, a, b); return sp; },
+      function (op, st, sp) { var p = sp - 2; st[p] = BIN_TABLE[op - 12](st[p], st[p + 1]); return p + 1; },
+      function (op, st, sp) { var b = st[sp - 1], a = st[sp - 2]; st[sp - 2] = BIN_REV[33 - op](a, b); return sp - 1; },
+      function (op, st, sp) { var b = st[--sp], a = st[--sp]; st[sp++] = evalBinTree(op, a, b); return sp; },
+      function (op, st, sp) { var p = sp - 2; st[p] = BIN_XOR[(op ^ 0x15) & 31](st[p], st[p + 1]); return p + 1; },
+      function (op, st, sp) { var pair = [st[sp - 2], st[sp - 1]]; st[sp - 2] = BIN_TABLE[op - 12](pair[0], pair[1]); return sp - 1; },
+      function (op, st, sp) { var b = st[--sp], a = st[--sp]; st[sp++] = BIN_ROT[((op - 12) + 7) % 22](a, b); return sp; },
+      function (op, st, sp) { var p = sp - 2; st[p] = BIN_BUCKETS[op & 3][op >> 2](st[p], st[p + 1]); return p + 1; }
+    ];
+    var unaryFns = [
+      function (op, st, sp) {
+        var a = st[--sp];
+        st[sp++] = op === OPS.NEG ? -a : op === OPS.NOT ? !a : op === OPS.BIT_NOT ? ~a : op === OPS.TYPEOF ? typeof a : undefined;
+        return sp;
+      },
+      function (op, st, sp) { var p = sp - 1; st[p] = UNARY_TABLE[op - 34](st[p]); return sp; },
+      function (op, st, sp) { var p = sp - 1; st[p] = UNARY_REV[38 - op](st[p]); return sp; },
+      function (op, st, sp) { var a = st[sp - 1]; st[sp - 1] = op < OPS.BIT_NOT ? (op === OPS.NEG ? -a : !a) : UNARY_TABLE[op - 34](a); return sp; },
+      function (op, st, sp) { var v = st[--sp]; var r = UNARY_TABLE[(op - 34) & 7](v); st[sp++] = r; return sp; },
+      function (op, st, sp) { var box = [st[sp - 1]]; st[sp - 1] = UNARY_REV[38 - op](box[0]); return sp; },
+      function (op, st, sp) { var p = sp - 1; if (op === OPS.VOID) { st[p] = undefined; return sp; } st[p] = UNARY_TABLE[op - 34](st[p]); return sp; },
+      function (op, st, sp) { var idx = (op - 34) ^ 0; st[sp - 1] = UNARY_TABLE[idx](st[sp - 1]); return sp; }
+    ];
+    var pushKFns = [
+      function (st, sp, val) { st[sp++] = val; return sp; },
+      function (st, sp, val) { st[sp] = val; return sp + 1; },
+      function (st, sp, val) { var next = sp + 1; st[next - 1] = val; return next; },
+      function (st, sp, val) { st[sp] = undefined; st[sp] = val; return sp + 1; },
+      function (st, sp, val) { var slot = sp; st[slot] = val; return slot + 1; },
+      function (st, sp, val) { var box = [val]; st[sp++] = box[0]; return sp; },
+      function (st, sp, val) { st[sp] = val; return (sp + 1) | 0; },
+      function (st, sp, val) { var p = sp; st[p++] = val; return p; }
+    ];
+    var propFns = [
+      function (st, sp, key) { var o = st[--sp]; st[sp++] = o[key]; return sp; },
+      function (st, sp, key) { var p = sp - 1; st[p] = st[p][key]; return sp; },
+      function (st, sp, key) { var o = st[sp - 1]; var v = o[key]; st[sp - 1] = v; return sp; },
+      function (st, sp, key) { var p = sp - 1; var r = st[p][key]; st[p] = r; return p + 1; },
+      function (st, sp, key) { var o = st[--sp]; var k = key; st[sp++] = o[k]; return sp; },
+      function (st, sp, key) { var target = st[sp - 1]; st[sp - 1] = target[key]; return sp; },
+      function (st, sp, key) { var idx = sp - 1; var out = st[idx][key]; st[idx] = out; return sp; },
+      function (st, sp, key) { var o = st[sp - 1]; st[sp - 1] = undefined; st[sp - 1] = o[key]; return sp; }
+    ];
+    var updateFns = [
+      function (st, sp, flags) { var a = st[--sp], b = (flags & 1) ? a++ : a--; st[sp++] = (flags & 2) ? a : b; st[sp++] = a; return sp; },
+      function (st, sp, flags) { var p = sp - 1, a = st[p], b = (flags & 1) ? a++ : a--; st[p] = (flags & 2) ? a : b; st[p + 1] = a; return p + 2; },
+      function (st, sp, flags) { var a = st[--sp], prev = (flags & 1) === 1 ? a++ : a--; st[sp] = (flags & 2) === 2 ? a : prev; st[sp + 1] = a; return sp + 2; },
+      function (st, sp, flags) { var a = st[sp - 1], res; if (flags & 1) { res = a++; } else { res = a--; } st[sp - 1] = (flags & 2) ? a : res; st[sp] = a; return sp + 1; },
+      function (st, sp, flags) { var inc = (flags & 1) !== 0, pre = (flags & 2) !== 0, a = st[--sp], b = inc ? a++ : a--; st[sp++] = pre ? a : b; st[sp++] = a; return sp; },
+      function (st, sp, flags) { var p = sp - 1, cur = st[p], old = (flags & 1) ? cur++ : cur--; st[p++] = (flags & 2) ? cur : old; st[p++] = cur; return p; },
+      function (st, sp, flags) { var a = st[--sp]; var b = (flags & 1) ? a++ : a--; var out = (flags & 2) ? a : b; st[sp] = out; st[sp + 1] = a; return sp + 2; },
+      function (st, sp, flags) { var slot = sp - 1, v = st[slot], before = (flags & 1) ? v++ : v--; st[slot] = (flags & 2) ? v : before; st[slot + 1] = v; return slot + 2; }
+    ];
+    return {
+      id: vid,
+      bin: binFns[vid],
+      unary: unaryFns[vid],
+      pushK: pushKFns[vid],
+      getProp: propFns[vid],
+      update: updateFns[vid]
+    };
+  }
+
+  var activeHandlers = new Array(variants);
+  for (var hv = 0; hv < variants; hv++) activeHandlers[hv] = makeVariant(hv);
+
   function createEngine() {
     var programs = new WeakMap();
     var engine = {
       busy: false, calls: 0, slots: [], stack: [],
       decodedPrograms: 0, cacheHits: 0, instructions: 0, fused: [0, 0, 0, 0],
+      variantHits: new Array(variants).fill(0),
+      lastVariant: 0,
       start: function (fn, args, receiver, cells) {
         var program = programs.get(fn);
         if (program) {
           engine.cacheHits++;
         } else {
-          program = { code: unmask(fn), perm: fn.perm || null };
+          program = { code: unmask(fn), perm: fn.perm || null, vmap: fn.vmap || null };
           programs.set(fn, program);
           engine.decodedPrograms++;
         }
         engine.calls++;
         return run(fn, args, receiver, cells, engine, program);
       },
-      decode: function (op, table) {
+      decode: function (op, table, vmap) {
         engine.instructions++;
+        var v = vmap ? (vmap[op] % variants) : 0;
+        engine.lastVariant = v;
+        engine.variantHits[v]++;
+        variantHits[v]++;
         return table ? table[op] : op;
       }
     };
     return engine;
   }
 
-  var execution = typeof __SAH_EXECUTION_OPTIONS__ === 'undefined' ? {} : __SAH_EXECUTION_OPTIONS__;
-  var capacity = execution && execution.enginePoolSize;
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 32) capacity = 1;
-  var superOps = !!(execution && execution.superOps === true);
   var engines = [], cursor = 0, overflow = 0, fusedPairs = 0;
   for (var ei = 0; ei < capacity; ei++) {
     engines.push(createEngine());
   }
 
-  // Only argument count selects the path. Common arities avoid allocating
-  // a temporary array. The zero slot handles any number of arguments.
-  var variants = execution && execution.handlerVariants;
-  if (!Number.isInteger(variants) || variants < 1 || variants > 8) variants = 1;
+  // Arity-specialized call paths (0..6 args + generic slot 0).
   var plainCalls = new Array(variants).fill(0);
   var methodCalls = new Array(variants).fill(0);
   var constructCalls = new Array(variants).fill(0);
@@ -173,12 +340,16 @@
       nested: nested,
       enginePoolSize: engines.length, superOps: superOps, fusedPairs: fusedPairs,
       handlerVariants: variants,
+      variantHits: variantHits.slice(),
+      decoyExecutions: decoyExecutions,
+      decoySteps: decoySteps,
       callHandlers: { plain: plainCalls.slice(), method: methodCalls.slice(), construct: constructCalls.slice() },
       overflow: overflow,
       calls: engines.map(function (engine) { return engine.calls; }),
       engines: engines.map(function (engine, id) {
         return { id: id, calls: engine.calls, decodedPrograms: engine.decodedPrograms,
-          cacheHits: engine.cacheHits, instructions: engine.instructions, fused: engine.fused.slice() };
+          cacheHits: engine.cacheHits, instructions: engine.instructions, fused: engine.fused.slice(),
+          variantHits: engine.variantHits.slice() };
       }),
       busy: engines.filter(function (engine) { return engine.busy; }).length
     };
@@ -212,6 +383,7 @@
     upcells = upcells || [];
     var code = program.code;
     var perm = program.perm;
+    var vmap = program.vmap;
     var K = fn.consts;
     var stack = engine.stack;
     var sp = 0;
@@ -239,22 +411,24 @@
       try {
         while (true) {
           var rawOp = code[pc++];
-          var op = engine.decode(rawOp, perm);
+          var op = engine.decode(rawOp, perm, vmap);
+          var vh = activeHandlers[engine.lastVariant];
           var a, b, c, obj, key, val, fnv, arr, n, cid;
           switch (op) {
-            case OPS.PUSH_K: push(K[code[pc++]]); break;
+            case OPS.PUSH_K: sp = vh.pushK(stack, sp, K[code[pc++]]); break;
             case OPS.PUSH_UNDEF: push(undefined); break;
             case OPS.PUSH_NULL: push(null); break;
             case OPS.PUSH_TRUE: push(true); break;
             case OPS.PUSH_FALSE: push(false); break;
-            case OPS.LOAD_ARG: push(readSlot(code[pc++])); break;
+            case OPS.LOAD_ARG: sp = vh.pushK(stack, sp, readSlot(code[pc++])); break;
             case OPS.STORE_ARG: writeSlot(code[pc++], pop()); break;
             case OPS.LOAD_LOCAL:
               a = readSlot(code[pc++]);
               // Fuse adjacent reads in the interpreter only. The original
               // instructions and all branch / exception offsets are intact.
               if (superOps) {
-                b = perm ? perm[code[pc]] : code[pc];
+                var nextRaw = code[pc];
+                b = perm ? perm[nextRaw] : nextRaw;
                 if (b === OPS.GET_PROP) {
                   pc++;
                   key = K[code[pc++]];
@@ -277,48 +451,48 @@
                   return a;
                 }
               }
-              push(a);
+              sp = vh.pushK(stack, sp, a);
               break;
             case OPS.STORE_LOCAL: writeSlot(code[pc++], pop()); break;
             case OPS.POP: sp--; break;
             case OPS.DUP: push(stack[sp - 1]); break;
             case OPS.SWAP: a = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = a; break;
-            case OPS.ADD: b = pop(); a = pop(); push(a + b); break;
-            case OPS.SUB: b = pop(); a = pop(); push(a - b); break;
-            case OPS.MUL: b = pop(); a = pop(); push(a * b); break;
-            case OPS.DIV: b = pop(); a = pop(); push(a / b); break;
-            case OPS.MOD: b = pop(); a = pop(); push(a % b); break;
-            case OPS.POW: b = pop(); a = pop(); push(Math.pow(a, b)); break;
-            case OPS.BIT_AND: b = pop(); a = pop(); push(a & b); break;
-            case OPS.BIT_OR: b = pop(); a = pop(); push(a | b); break;
-            case OPS.BIT_XOR: b = pop(); a = pop(); push(a ^ b); break;
-            case OPS.SHL: b = pop(); a = pop(); push(a << b); break;
-            case OPS.SHR: b = pop(); a = pop(); push(a >> b); break;
-            case OPS.USHR: b = pop(); a = pop(); push(a >>> b); break;
-            case OPS.LT: b = pop(); a = pop(); push(a < b); break;
-            case OPS.GT: b = pop(); a = pop(); push(a > b); break;
-            case OPS.LE: b = pop(); a = pop(); push(a <= b); break;
-            case OPS.GE: b = pop(); a = pop(); push(a >= b); break;
-            case OPS.EQ: b = pop(); a = pop(); push(a == b); break;
-            case OPS.NEQ: b = pop(); a = pop(); push(a != b); break;
-            case OPS.SEQ: b = pop(); a = pop(); push(a === b); break;
-            case OPS.SNEQ: b = pop(); a = pop(); push(a !== b); break;
-            case OPS.IN: b = pop(); a = pop(); push(a in b); break;
-            case OPS.INSTANCEOF: b = pop(); a = pop(); push(a instanceof b); break;
+            case OPS.ADD:
+            case OPS.SUB:
+            case OPS.MUL:
+            case OPS.DIV:
+            case OPS.MOD:
+            case OPS.POW:
+            case OPS.BIT_AND:
+            case OPS.BIT_OR:
+            case OPS.BIT_XOR:
+            case OPS.SHL:
+            case OPS.SHR:
+            case OPS.USHR:
+            case OPS.LT:
+            case OPS.GT:
+            case OPS.LE:
+            case OPS.GE:
+            case OPS.EQ:
+            case OPS.NEQ:
+            case OPS.SEQ:
+            case OPS.SNEQ:
+            case OPS.IN:
+            case OPS.INSTANCEOF:
+              sp = vh.bin(op, stack, sp);
+              break;
             case OPS.UPDATE_VALUE:
               // Preserve native coercion order and the original numeric type.
               // The following store consumes the new value, leaving the result.
-              a = pop();
-              c = code[pc++];
-              b = (c & 1) ? a++ : a--;
-              push((c & 2) ? a : b);
-              push(a);
+              sp = vh.update(stack, sp, code[pc++]);
               break;
-            case OPS.NEG: push(-pop()); break;
-            case OPS.NOT: push(!pop()); break;
-            case OPS.BIT_NOT: push(~pop()); break;
-            case OPS.TYPEOF: push(typeof pop()); break;
-            case OPS.VOID: pop(); push(undefined); break;
+            case OPS.NEG:
+            case OPS.NOT:
+            case OPS.BIT_NOT:
+            case OPS.TYPEOF:
+            case OPS.VOID:
+              sp = vh.unary(op, stack, sp);
+              break;
             case OPS.JMP: pc = code[pc]; break;
             case OPS.JMP_IF_FALSE: a = code[pc++]; if (!pop()) pc = a; break;
             case OPS.JMP_IF_TRUE: a = code[pc++]; if (pop()) pc = a; break;
@@ -341,8 +515,8 @@
               break;
             case OPS.RET: return pop();
             case OPS.GET_PROP:
-              obj = pop();
-              push(obj[K[code[pc++]]]);
+              key = K[code[pc++]];
+              sp = vh.getProp(stack, sp, key);
               break;
             case OPS.SET_PROP:
               val = pop(); obj = pop(); key = K[code[pc++]];
@@ -540,15 +714,75 @@
     return value;
   }
 
+  function runDecoy(fn) {
+    if (!fn || !fn.decoy || typeof fn.decoy.offset !== 'number') {
+      return { value: undefined, steps: 0 };
+    }
+    var engine = createEngine();
+    var code;
+    try { code = unmask(fn); } catch (e) { return { value: undefined, steps: 0 }; }
+    var perm = fn.perm || null;
+    var vmap = fn.vmap || null;
+    var K = fn.consts || [];
+    var pc = fn.decoy.offset;
+    if (pc < 0 || pc >= code.length) return { value: undefined, steps: 0 };
+    var stack = engine.stack;
+    var sp = 0;
+    var steps = 0;
+    var maxSteps = 512;
+    try {
+      while (pc >= 0 && pc < code.length && steps < maxSteps) {
+        var rawOp = code[pc++];
+        var op = engine.decode(rawOp, perm, vmap);
+        var vh = activeHandlers[engine.lastVariant];
+        steps++;
+        if (op === OPS.RET) {
+          decoyExecutions++;
+          decoySteps += steps;
+          return { value: sp > 0 ? stack[--sp] : undefined, steps: steps };
+        }
+        if (op === OPS.PUSH_K) { sp = vh.pushK(stack, sp, K[code[pc++]]); }
+        else if (op === OPS.PUSH_UNDEF) { stack[sp++] = undefined; }
+        else if (op === OPS.PUSH_NULL) { stack[sp++] = null; }
+        else if (op === OPS.PUSH_TRUE) { stack[sp++] = true; }
+        else if (op === OPS.PUSH_FALSE) { stack[sp++] = false; }
+        else if (op === OPS.POP) { if (sp > 0) sp--; }
+        else if (op === OPS.DUP) { stack[sp++] = sp > 0 ? stack[sp - 1] : undefined; }
+        else if (op === OPS.SWAP) {
+          if (sp >= 2) { var t = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = t; }
+        }
+        else if (op >= OPS.ADD && op <= OPS.INSTANCEOF) { sp = vh.bin(op, stack, sp); }
+        else if (op >= OPS.NEG && op <= OPS.VOID) { sp = vh.unary(op, stack, sp); }
+        else break;
+      }
+    } catch (e) { /* tampered decoy code still falls back safely */ }
+    decoyExecutions++;
+    decoySteps += steps;
+    return { value: sp > 0 ? stack[sp - 1] : undefined, steps: steps };
+  }
+
   function exec(id, args, thisArg, upcells, nativeAwait, scope) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
     var t0 = defense ? defense.now() : 0;
-    var decoy = defense ? defense.beforeExec(id, fn, args) : null;
-    if (decoy !== null && decoy !== undefined) {
-      if (fn.isAsync && !nativeAwait) return Promise.resolve(decoy);
-      if (fn.isGenerator || nativeAwait) return (function* () { return decoy; })();
-      return decoy;
+    if (defense) {
+      var useDecoy = false;
+      var decoy;
+      if (typeof defense.shouldDecoy === 'function') {
+        if (defense.shouldDecoy(id, fn, args)) {
+          var decoyRun = runDecoy(fn);
+          decoy = defense.finalizeDecoy(id, args, fn, decoyRun.value, decoyRun.steps);
+          useDecoy = true;
+        }
+      } else {
+        decoy = defense.beforeExec(id, fn, args);
+        useDecoy = decoy !== null && decoy !== undefined;
+      }
+      if (useDecoy) {
+        if (fn.isAsync && !nativeAwait) return Promise.resolve(decoy);
+        if (fn.isGenerator || nativeAwait) return (function* () { return decoy; })();
+        return decoy;
+      }
     }
     var asynchronous = fn.isAsync;
     if (fn.nested) {

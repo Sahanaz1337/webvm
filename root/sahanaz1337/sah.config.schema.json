@@ -983,13 +983,11 @@
       "enum": [
         "perCheck",
         "report",
-        "warn"
+        "warn",
+        "decoy",
+        "disrupt",
+        "deny"
       ],
-      "aliases": {
-        "decoy": "report",
-        "disrupt": "report",
-        "deny": "report"
-      },
       "scope": "browser"
     },
     {
@@ -1085,23 +1083,27 @@
     {
       "path": "defense.vmSelfDefense.workflowDisruption.enabled",
       "type": "boolean",
-      "scope": "legacy"
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.workflowDisruption.mode",
       "type": "enum",
+      "default": "decoy",
       "enum": [
         "report",
         "decoy",
         "disrupt",
         "deny"
       ],
-      "scope": "legacy"
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.workflowDisruption.decoyCycles",
       "type": "integer",
       "default": 2,
+      "min": 0,
+      "max": 8,
       "scope": "browser"
     },
     {

@@ -33,17 +33,39 @@ function blake3Mask(plain, meta) {
   return out;
 }
 
-function shufflePerm(n, decoys) {
-  const arr = [];
-  for (let i = 0; i < n; i++) arr.push(i);
-  for (let i = n - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+function normalizeVariants(v) {
+  return Number.isInteger(v) && v >= 1 && v <= 8 ? v : 1;
+}
+
+function shufflePerm(n, decoys, variants = 1, randomize = true) {
+  const v = normalizeVariants(variants);
+  const total = n * v;
+  const arr = new Array(total);
+  for (let i = 0; i < total; i++) arr[i] = i;
+  if (randomize) {
+    for (let i = total - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+    }
   }
-  const inv = new Array(n + decoys);
-  for (let i = 0; i < n; i++) inv[arr[i]] = i;
-  for (let i = n; i < n + decoys; i++) inv[i] = Math.floor(Math.random() * n);
-  return { toLocal: arr, perm: inv };
+  const toLocal = new Array(n);
+  const perm = new Array(total + decoys);
+  const vmap = new Array(total + decoys);
+  for (let op = 0; op < n; op++) {
+    const group = new Array(v);
+    for (let k = 0; k < v; k++) {
+      const local = arr[op * v + k];
+      group[k] = local;
+      perm[local] = op;
+      vmap[local] = k;
+    }
+    toLocal[op] = group;
+  }
+  for (let i = total; i < total + decoys; i++) {
+    perm[i] = Math.floor(Math.random() * n);
+    vmap[i] = Math.floor(Math.random() * v);
+  }
+  return { toLocal, perm, vmap };
 }
 
 // ---------------- inner mini VM for nestedVM (VM-in-VM) ----------------
@@ -313,6 +335,7 @@ class Emitter {
     this.pathMap = opts.pathMap || new WeakMap();
     this.idRef = opts.idRef || { next: opts.id || 1 };
     this.permEnabled = opts.opcodeRandomization !== false;
+    this.handlerVariants = normalizeVariants(opts.handlerVariants);
     this.decoys = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
     this.nestedVMEnabled = !!opts.nestedVM;
     this.doneSet = opts.doneSet || new WeakSet();
@@ -568,6 +591,7 @@ class Emitter {
       pathMap: this.pathMap,
       idRef: this.idRef,
       opcodeRandomization: this.permEnabled,
+      handlerVariants: this.handlerVariants,
       handlerDecoys: this.decoys,
       nestedVM: this.nestedVMEnabled,
       doneSet: this.doneSet
@@ -575,6 +599,7 @@ class Emitter {
     const cid = this.idRef.next++;
     const childMeta = buildMeta(childEm, cid, {
       opcodeRandomization: this.permEnabled,
+      handlerVariants: this.handlerVariants,
       handlerDecoys: this.decoys,
       nestedVM: this.nestedVMEnabled
     });
@@ -1001,6 +1026,95 @@ class Emitter {
   }
 }
 
+function appendDecoyRegion(codeArr, opPositions, meta, decoyCount) {
+  if (decoyCount <= 0) return codeArr;
+  const decoyOffset = codeArr.length;
+  let constStart, fakeN;
+  if (meta.decoy && typeof meta.decoy.constStart === 'number') {
+    constStart = meta.decoy.constStart;
+    fakeN = meta.decoy.fakeN;
+  } else {
+    constStart = meta.consts.length;
+    fakeN = Math.min(decoyCount, 12);
+    for (let i = 0; i < fakeN; i++) {
+      meta.consts.push('__sah_decoy_key_' + ((i * 2654435761 + meta.id) >>> 0).toString(16) + '_' + i);
+    }
+  }
+  const dcode = [];
+  const markOp = (op) => { opPositions.add(decoyOffset + dcode.length); dcode.push(op); };
+  // Stack-safe executable decoy bytecode: maintains depth >= 1 and ends with RET.
+  markOp(OPS.PUSH_K);
+  dcode.push(constStart);
+  const rounds = Math.max(4, decoyCount * 2);
+  for (let i = 0; i < rounds; i++) {
+    const k = i % 4;
+    if (k === 0) {
+      markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 1) % fakeN));
+      markOp(OPS.ADD);
+      markOp(OPS.DUP);
+      markOp(OPS.POP);
+    } else if (k === 1) {
+      markOp(OPS.PUSH_TRUE);
+      markOp(OPS.PUSH_FALSE);
+      markOp(OPS.BIT_XOR);
+      markOp(OPS.ADD);
+    } else if (k === 2) {
+      markOp(OPS.DUP);
+      markOp(OPS.TYPEOF);
+      markOp(OPS.SWAP);
+      markOp(OPS.POP);
+    } else {
+      markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 3) % fakeN));
+      markOp(OPS.SWAP);
+      markOp(OPS.POP);
+    }
+  }
+  markOp(OPS.RET);
+  meta.decoy = { offset: decoyOffset, count: decoyCount, constStart, fakeN };
+  return codeArr.concat(dcode);
+}
+
+function encodeBytecode(rawCode, opPositions, meta, opts) {
+  const variants = normalizeVariants(opts.handlerVariants);
+  const randomize = opts.opcodeRandomization !== false;
+  const decoySlots = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
+  let finalCode = rawCode;
+  if (randomize || variants > 1) {
+    const pr = shufflePerm(NUM_OPCODES, decoySlots, variants, randomize);
+    // Use a per-opcode shuffled bag so variant selection stays random across builds
+    // while distributing evenly across all configured variants within a function.
+    const bags = new Map();
+    const pickVariant = (op) => {
+      const choices = pr.toLocal[op];
+      if (choices.length === 1) return choices[0];
+      let bag = bags.get(op);
+      if (!bag || bag.length === 0) {
+        bag = choices.slice();
+        for (let j = bag.length - 1; j > 0; j--) {
+          const r = Math.floor(Math.random() * (j + 1));
+          const tmp = bag[j]; bag[j] = bag[r]; bag[r] = tmp;
+        }
+        bags.set(op, bag);
+      }
+      return bag.pop();
+    };
+    finalCode = rawCode.map((w, i) => (opPositions.has(i) ? pickVariant(w) : w));
+    meta.perm = pr.perm;
+    if (variants > 1) {
+      meta.vmap = pr.vmap;
+      meta.variants = variants;
+    } else {
+      delete meta.vmap;
+      delete meta.variants;
+    }
+  } else {
+    delete meta.perm;
+    delete meta.vmap;
+    delete meta.variants;
+  }
+  meta.code = blake3Mask(finalCode, meta);
+}
+
 function buildMeta(em, id, opts) {
   const meta = {
     id,
@@ -1028,36 +1142,8 @@ function buildMeta(em, id, opts) {
   const decoyCount = opts.decoyBytecode === undefined
     ? (opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys)
     : opts.decoyBytecode;
-  if (decoyCount > 0) {
-    const decoyOffset = em.code.length;
-    const constStart = meta.consts.length;
-    const fakeN = Math.min(decoyCount, 12);
-    for (let i = 0; i < fakeN; i++) {
-      meta.consts.push('__sah_decoy_key_' + ((i * 2654435761 + meta.id) >>> 0).toString(16) + '_' + i);
-    }
-    const dcode = [];
-    const markOp = (op) => { em.opPositions.add(em.code.length + dcode.length); dcode.push(op); };
-    for (let i = 0; i < decoyCount * 3; i++) {
-      const k = i % 6;
-      if (k === 0) { markOp(OPS.PUSH_K); dcode.push(constStart + (i % fakeN)); }
-      else if (k === 1) markOp(OPS.PUSH_UNDEF);
-      else if (k === 2) markOp(OPS.ADD);
-      else if (k === 3) markOp(OPS.POP);
-      else if (k === 4) markOp(OPS.DUP);
-      else { markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 3) % fakeN)); markOp(OPS.BIT_XOR); }
-    }
-    markOp(OPS.RET);
-    meta.decoy = { offset: decoyOffset, count: decoyCount, constStart, fakeN };
-    em.code = em.code.concat(dcode);
-  }
-
-  let finalCode = em.code;
-  if (opts.opcodeRandomization !== false) {
-    const pr = shufflePerm(NUM_OPCODES, opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys);
-    finalCode = em.code.map((w, i) => (em.opPositions.has(i) ? pr.toLocal[w] : w));
-    meta.perm = pr.perm;
-  }
-  meta.code = blake3Mask(finalCode, meta);
+  const fullCode = appendDecoyRegion(em.code, em.opPositions, meta, decoyCount);
+  encodeBytecode(fullCode, em.opPositions, meta, opts);
 
   let singleReason, detail;
   if (!opts.nestedVM) singleReason = 'nested_disabled';
@@ -1067,8 +1153,9 @@ function buildMeta(em, id, opts) {
     try {
       const mini = em.inner || new MiniEmitter(em).run();
       meta.nested = { code: mini.code, consts: mini.consts };
-      const shell = [OPS.PUSH_UNDEF, OPS.RET];
-      meta.code = blake3Mask(shell, meta);
+      const shellOps = new Set([0, 1]);
+      const shell = appendDecoyRegion([OPS.PUSH_UNDEF, OPS.RET], shellOps, meta, decoyCount);
+      encodeBytecode(shell, shellOps, meta, opts);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       singleReason = 'nested_unsupported';
@@ -1319,6 +1406,7 @@ function compileSource(source, opts = {}) {
         pathMap,
         idRef,
         opcodeRandomization: opts.opcodeRandomization,
+        handlerVariants: opts.handlerVariants,
         handlerDecoys: opts.handlerDecoys === false ? 0 : 16,
         nestedVM: opts.nestedVM,
         doneSet: done
@@ -1328,7 +1416,9 @@ function compileSource(source, opts = {}) {
       const id = idRef.next++;
       const meta = buildMeta(em, id, {
         opcodeRandomization: opts.opcodeRandomization,
+        handlerVariants: opts.handlerVariants,
         handlerDecoys: opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys,
+        decoyBytecode: opts.decoyBytecode,
         nestedVM: opts.nestedVM
       });
       allDefs.push(meta);
@@ -1394,7 +1484,9 @@ function buildMiniVmDefinition(startId = 900000, opts = {}) {
   const r = compileSource(MINI_SRC, {
     startId,
     opcodeRandomization: opts.opcodeRandomization !== false,
+    handlerVariants: opts.handlerVariants,
     handlerDecoys: false,
+    decoyBytecode: 0,
     nestedVM: false
   });
   if (r.definitions.length !== 1) throw new Error('mini VM failed to compile to bytecode');

@@ -26,9 +26,11 @@ function page(t, config, console) {
   return { context, guard: context.__sahDefense, diagnostics: result.diagnostics };
 }
 
-test('max reports a diagnostic without changing return values, object identity or exceptions', t => {
+test('report mode records diagnostics without changing return values, object identity or exceptions', t => {
   const warnings = [];
-  const { context, guard } = page(t, { strength: 'max' }, { warn(...args) { warnings.push(args); } });
+  const { context, guard } = page(t, { strength: 'max', overrides: { 'defense.response': 'report' } }, {
+    warn(...args) { warnings.push(args); }
+  });
   const token = {}, failure = new Error('fixture');
   assert.equal(guard.snapshot().response, 'report');
   assert.equal(context.total(12, 3), 36);
@@ -37,6 +39,7 @@ test('max reports a diagnostic without changing return values, object identity o
   assert.equal(guard.snapshot().hits.sample, true);
   assert.equal(guard.snapshot().hits.sample2, true);
   assert.equal(guard.snapshot().decoy, false);
+  assert.equal(guard.snapshot().disrupted, false);
   assert.equal(context.total(12, 3), 36);
   assert.equal(context.read({ amount: token }), token);
   assert.throws(() => context.read({ get amount() { throw failure; } }), error => error === failure);
@@ -54,21 +57,80 @@ test('warn logs only category names once and tolerates a broken console', t => {
   assert.equal(guard.snapshot().response, 'warn');
 });
 
-test('old global policies emit a migration diagnostic and never replace business results', t => {
-  for (const response of ['deny', 'decoy', 'disrupt']) {
-    const { context, guard, diagnostics } = page(t, { strength: 'max', defense: { response } });
-    assert.deepEqual(diagnostics.map(d => [d.path, d.code]), [['defense.response', 'alias']]);
-    assert.equal(guard.snapshot().response, 'report');
-    guard.trip('sample', 'deny');
-    assert.equal(context.total(-0, 1), -0);
-  }
+test('max enables global decoy response with decoy bytecode execution and workflow disruption', t => {
+  const { context, guard, diagnostics } = page(t, { strength: 'max' });
+  assert.deepEqual(diagnostics, []);
+  const snap0 = guard.snapshot();
+  assert.equal(snap0.response, 'decoy');
+  assert.equal(snap0.workflowDisruption.enabled, true);
+  assert.equal(snap0.workflowDisruption.mode, 'disrupt');
+  // Normal calls remain exact and run zero decoy instructions.
+  assert.equal(context.total(12, 3), 36);
+  assert.equal(context.__sah.executionStats().decoyExecutions, 0);
+  // Per-check 'report' stays non-disruptive even under global 'decoy'.
+  guard.trip('stackFrame', 'report', 'benign-file');
+  assert.equal(guard.snapshot().decoy, false);
+  assert.equal(context.total(12, 3), 36);
+  // Active trigger with default mode adopts global 'decoy' + 'disrupt' workflow.
+  guard.trip('vmIntegrity');
+  const snap1 = guard.snapshot();
+  assert.equal(snap1.decoy, true);
+  assert.equal(snap1.disrupted, true);
+  const fake1 = context.total(12, 3);
+  const fake2 = context.total(12, 3);
+  assert.notEqual(fake1, 36);
+  assert.notEqual(fake2, 36);
+  assert.notEqual(fake1, fake2);
+  const stats = context.__sah.executionStats();
+  assert.equal(stats.decoyExecutions, 2);
+  assert.ok(stats.decoySteps > 20, 'decoy bytecode region actually executed');
+  assert.equal(guard.snapshot().decoyExecutions, 2);
+  assert.equal(guard.snapshot().workflowDisruption.disruptedCalls, 2);
 });
 
-test('the resolved profile identifies which per-check responses are inactive', () => {
+test('global decoy with workflowDisruption.mode=decoy returns session-stable decoy results', t => {
+  const { context, guard } = page(t, {
+    strength: 'max',
+    overrides: { 'defense.response': 'decoy', 'defense.vmSelfDefense.workflowDisruption.mode': 'decoy' }
+  });
+  assert.equal(context.total(4, 5), 20);
+  guard.trip('antiLLM');
+  const d1 = context.total(4, 5);
+  const d2 = context.total(4, 5);
+  assert.notEqual(d1, 20);
+  assert.equal(d1, d2);
+  assert.equal(guard.snapshot().disrupted, false);
+  assert.equal(guard.snapshot().workflowDisruption.decoyRuns, 2);
+  assert.ok(context.__sah.executionStats().decoySteps > 0);
+});
+
+test('global deny response throws on active triggers and keeps denying subsequent calls', t => {
+  const { context, guard } = page(t, {
+    strength: 'max',
+    overrides: { 'defense.response': 'deny' }
+  });
+  assert.equal(context.total(2, 9), 18);
+  assert.throws(() => guard.trip('fnHook'), /SAH: protected runtime/);
+  assert.equal(guard.snapshot().denied, true);
+  assert.throws(() => context.total(2, 9), /SAH: protected runtime/);
+});
+
+test('the resolved profile identifies which per-check and disruption options are inactive', () => {
   const gates = cfg => inactiveOptions(resolveProjectConfig(cfg).resolved);
   const key = 'defense.vmSelfDefense.stackValidation.mode';
-  assert.equal(gates({ strength: 'max' })[key], 'defense.response');
-  assert.equal(gates({ strength: 'max', overrides: { 'defense.response': 'warn' } })[key], 'defense.response');
+  const wfMode = 'defense.vmSelfDefense.workflowDisruption.mode';
+  const wfCycles = 'defense.vmSelfDefense.workflowDisruption.decoyCycles';
+  // Active responses ('perCheck', 'decoy', 'disrupt', 'deny') keep per-check & disruption settings active.
+  assert.equal(gates({ strength: 'max' })[key], undefined);
+  assert.equal(gates({ strength: 'max' })[wfMode], undefined);
   assert.equal(gates({ strength: 'standard' })[key], undefined);
+  // Global diagnostic-only modes deactivate per-check & disruption modes.
+  assert.equal(gates({ strength: 'max', overrides: { 'defense.response': 'report' } })[key], 'defense.response');
+  assert.equal(gates({ strength: 'max', overrides: { 'defense.response': 'warn' } })[key], 'defense.response');
+  assert.equal(gates({ strength: 'max', overrides: { 'defense.response': 'report' } })[wfMode], 'defense.response');
+  // Disabling workflowDisruption deactivates its mode and decoyCycles.
+  const wfOff = gates({ strength: 'max', overrides: { 'defense.vmSelfDefense.workflowDisruption.enabled': false } });
+  assert.equal(wfOff[wfMode], 'defense.vmSelfDefense.workflowDisruption.enabled');
+  assert.equal(wfOff[wfCycles], 'defense.vmSelfDefense.workflowDisruption.enabled');
   assert.equal(gates({ strength: 'off' })['defense.response'], 'defense.enabled');
 });

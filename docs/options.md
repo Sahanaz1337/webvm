@@ -11,10 +11,10 @@
 | 项目设置 | 4 |
 | 仅作描述或界面显示 | 4 |
 | 构建工具 | 29 |
-| 浏览器 | 41 |
+| 浏览器 | 43 |
 | 浏览器与服务端 | 21 |
 | Node 服务端 | 25 |
-| 旧版保留项，当前忽略 | 62 |
+| 旧版保留项，当前忽略 | 60 |
 
 ## 项目设置
 
@@ -52,7 +52,7 @@
 | `vm.nested.enabled` | 启用嵌套虚拟化 | `true` |
 | `vm.isa.opcodeRandomization` | 随机 opcode 映射 | `true` |
 | `vm.isa.enginePoolSize` | 同步解释器引擎池大小 | `1` |
-| `vm.isa.handlerVariants` | 按参数个数区分的函数调用路径数 | `1` |
+| `vm.isa.handlerVariants` | 随机 handler 变体数 | `1` |
 | `vm.isa.handlerDecoys` | 诱饵 handler | `true` |
 | `vm.isa.superOps` | 运行时合并相邻指令 | `false` |
 | `vm.antiDebugTiming.enabled` | 反调试计时门 | `false` |
@@ -85,7 +85,7 @@
 | `detectors.items.debuggerTiming.enabled` | 断点计时 · 启用 | `false` |
 | `detectors.items.stackCheck.enabled` | 调用栈校验 · 启用 | `false` |
 | `defense.enabled` | 启用分层防御总开关 | `true` |
-| `defense.response` | 全局诊断方式 | `"perCheck"` |
+| `defense.response` | 全局防御响应 | `"perCheck"` |
 | `defense.vmSelfDefense.integrity.enabled` | 代码完整性验证 | `true` |
 | `defense.vmSelfDefense.integrity.mode` | 完整性失败响应 | `"decoy"` |
 | `defense.vmSelfDefense.integrity.checkInterval` | 完整性检查间隔(ms) | `250` |
@@ -97,6 +97,8 @@
 | `defense.vmSelfDefense.stackValidation.enabled` | 调用堆栈验证 | `true` |
 | `defense.vmSelfDefense.stackValidation.mode` | 堆栈验证响应 | `"report"` |
 | `defense.vmSelfDefense.stackValidation.checkInterval` | 堆栈验证间隔(ms) | `500` |
+| `defense.vmSelfDefense.workflowDisruption.enabled` | 代理工作流程中断 | `true` |
+| `defense.vmSelfDefense.workflowDisruption.mode` | 流程中断响应 | `"decoy"` |
 | `defense.vmSelfDefense.workflowDisruption.decoyCycles` | 诱饵计算轮数 | `2` |
 | `defense.virtualDebug.devtools.enabled` | DevTools 检测 | `true` |
 | `defense.virtualDebug.devtools.response` | DevTools 响应 | `"report"` |
@@ -226,8 +228,6 @@
 | `server.decoy.enabled` | 诱饵响应 |
 | `runtime.requestBudget` | 请求预算 |
 | `runtime.beacon.enabled` | 卸载上报 |
-| `defense.vmSelfDefense.workflowDisruption.enabled` | 代理工作流程中断 |
-| `defense.vmSelfDefense.workflowDisruption.mode` | 流程中断响应 |
 | `defense.virtualDebug.fingerprint.enabled` | 环境指纹识别 |
 | `defense.virtualDebug.fingerprint.headerName` | 指纹请求头名 |
 | `defense.virtualDebug.decoyBytecode.decoyCount` | 诱饵条数 |

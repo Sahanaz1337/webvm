@@ -102,10 +102,24 @@
   var state = {
     hits: Object.create(null),
     decoy: false,
+    disrupted: false,
+    denied: false,
     reason: '',
     bootAt: Date.now(),
     bootRand: bootRand,
     checks: 0,
+    decoyExecutions: 0,
+    decoySteps: 0,
+    disruption: {
+      active: false,
+      mode: 'decoy',
+      epoch: 0,
+      events: 0,
+      decoyRuns: 0,
+      disruptedCalls: 0,
+      deniedCalls: 0,
+      lastTargetId: null
+    },
     lastIntegrity: 0,
     lastHook: 0,
     lastStack: 0,
@@ -133,14 +147,62 @@
     return cur;
   }
 
-  /** Reporting modes leave application return values and exceptions alone. */
+  function workflowConfig() {
+    var wf = opt('vmSelfDefense.workflowDisruption') || {};
+    var cycles = typeof wf.decoyCycles === 'number' ? wf.decoyCycles : 2;
+    return {
+      enabled: wf.enabled !== false,
+      mode: wf.mode || 'decoy',
+      decoyCycles: Math.max(0, Math.min(8, cycles))
+    };
+  }
+
+  function resolveAction(mode) {
+    var globalResp = conf.response || 'perCheck';
+    if (globalResp === 'report' || globalResp === 'warn') return globalResp;
+    if (globalResp === 'perCheck') return mode || 'report';
+    // Global active policies ('decoy' | 'disrupt' | 'deny') preserve explicit
+    // per-check 'report' downgrades (e.g. stackValidation on benign filenames).
+    if (mode === 'report') return 'report';
+    if (!mode) return globalResp;
+    if (globalResp === 'deny') return 'deny';
+    if (globalResp === 'disrupt') return mode === 'deny' ? 'deny' : 'disrupt';
+    return mode;
+  }
+
+  function safeSerialize(args) {
+    var parts = [];
+    var len = args ? args.length : 0;
+    for (var i = 0; i < len && i < 8; i++) {
+      var v = args[i];
+      var tv = typeof v;
+      if (v === null) parts.push('null');
+      else if (tv === 'undefined') parts.push('undef');
+      else if (tv === 'bigint') parts.push(v.toString() + 'n');
+      else if (tv === 'number' || tv === 'boolean' || tv === 'string') parts.push(tv + ':' + String(v).slice(0, 64));
+      else if (tv === 'symbol') parts.push('sym');
+      else if (tv === 'function') parts.push('fn:' + (v.name || ''));
+      else {
+        try { parts.push(JSON.stringify(v).slice(0, 128)); }
+        catch (e) { parts.push('obj:' + Object.prototype.toString.call(v)); }
+      }
+    }
+    return parts.join(',');
+  }
+
+  function denyError() {
+    return new Error('SAH: protected runtime verification failed');
+  }
+
+  /** Apply global response policy and workflow disruption strategy. */
   function trip(name, mode, detail) {
     var first = !state.hits[name];
     state.hits[name] = true;
     state.checks++;
     if (!state.reason) state.reason = name + (detail ? ':' + detail : '');
-    if (conf.response === 'warn' || conf.response === 'report') {
-      if (conf.response === 'warn' && first) {
+    var action = resolveAction(mode);
+    if (action === 'report' || action === 'warn') {
+      if (action === 'warn' && first) {
         // Log only the category, once. A missing or throwing console must not
         // interfere with an application call.
         try {
@@ -149,10 +211,33 @@
       }
       return true;
     }
-    if (mode === 'decoy' || mode === 'disrupt' || mode === 'deny') {
+    var wf = workflowConfig();
+    var effective = action;
+    if (wf.enabled && (effective === 'decoy' || effective === 'disrupt')) {
+      if (wf.mode === 'disrupt') effective = 'disrupt';
+      else if (wf.mode === 'deny') effective = 'deny';
+      else if (wf.mode === 'report' && name === 'workflowDisruption') {
+        state.disruption.events++;
+        state.disruption.mode = 'report';
+        return true;
+      }
+    }
+    if (effective === 'decoy' || effective === 'disrupt' || effective === 'deny') {
       state.decoy = true;
-      if (mode === 'deny') {
-        throw new Error('SAH: protected runtime verification failed');
+      state.disruption.events++;
+      if (effective === 'disrupt') {
+        state.disrupted = true;
+        state.disruption.active = true;
+        state.disruption.mode = 'disrupt';
+      } else if (effective === 'decoy') {
+        state.disruption.mode = wf.enabled ? wf.mode : 'decoy';
+      }
+      if (effective === 'deny') {
+        state.denied = true;
+        state.disruption.active = true;
+        state.disruption.mode = 'deny';
+        state.disruption.deniedCalls++;
+        throw denyError();
       }
     }
     return true;
@@ -167,7 +252,8 @@
   function metaSig(meta) {
     return hash(JSON.stringify([
       meta && meta.consts, meta && meta.params, meta && meta.name,
-      meta && meta.slots, meta && meta.code && meta.code.length, meta && meta.perm
+      meta && meta.slots, meta && meta.code && meta.code.length,
+      meta && meta.perm, meta && meta.vmap
     ]));
   }
 
@@ -264,11 +350,26 @@
 
   function decoyRegistry() {
     var out = {};
+    var ep = state.disrupted ? (++state.disruption.epoch) : 0;
     for (var i = 1; i <= 6; i++) {
+      var salt = ep ? '_' + hash('reg|' + state.bootRand + '|' + ep + '|' + i).slice(0, 6) : '';
+      var perm = [];
+      for (var p = 0; p < 18; p++) perm.push((12 + p + ep * 3 + i) % 72);
       out['fn_' + i] = {
-        id: i, name: 'decoy_' + i, slots: 2,
-        consts: ['decoy_secret_' + i, 'X-SA-Decoy'],
-        code: [1, 0, 46], perm: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+        id: i, name: 'decoy_' + i, slots: 2 + (ep % 4),
+        consts: ['decoy_secret_' + i + salt, 'X-SA-Decoy' + salt],
+        code: [1, ep & 15, 46], perm: perm
+      };
+    }
+    if (ep > 0) {
+      var phantomKey = 'fn_ep_' + ep;
+      out[phantomKey] = {
+        id: 1000 + ep,
+        name: 'phantom_' + hash('ph|' + ep).slice(0, 6),
+        slots: 3,
+        consts: ['__sah_phantom_' + hash('pk|' + state.bootRand + '|' + ep).slice(0, 8)],
+        code: [0, 0, 46],
+        perm: [46, 0, 1]
       };
     }
     return out;
@@ -277,26 +378,45 @@
   function installProxy(sah) {
     if (proxyInstalled || !opt('vmSelfDefense.proxyTraps.enabled')) return sah;
     proxyInstalled = true;
-    var mode = opt('vmSelfDefense.proxyTraps.mode');
     var canary = {};
     Object.defineProperty(canary, '__sahMasterKey', {
       enumerable: true,
-      get: function () { trip('proxyTrap', mode, 'canary'); return 'decoy-master-key'; }
+      get: function () {
+        trip('proxyTrap', opt('vmSelfDefense.proxyTraps.mode'), 'canary');
+        return state.disrupted
+          ? 'decoy-master-key-' + hash('mk|' + state.bootRand + '|' + (++state.disruption.epoch)).slice(0, 8)
+          : 'decoy-master-key';
+      }
     });
     return new Proxy(sah, {
       get: function (t, prop) {
         if (typeof prop === 'string' && DECOY_KEYS[prop] !== undefined) {
-          trip('proxyTrap', mode, prop);
+          trip('proxyTrap', opt('vmSelfDefense.proxyTraps.mode'), prop);
           if (prop === 'registry') return decoyRegistry();
-          if (prop === 'key' || prop === 'secret') return DECOY_KEYS[prop];
+          if (prop === 'key' || prop === 'secret') {
+            return state.disrupted
+              ? DECOY_KEYS[prop] + '-' + hash(prop + '|' + (++state.disruption.epoch)).slice(0, 6)
+              : DECOY_KEYS[prop];
+          }
           if (prop === 'decrypt' || prop === 'unmask' || prop === '_getMeta') {
-            return function () { return prop === '_getMeta' ? { consts: ['decoy'], code: [1, 46] } : 'decoy-unmasked-bytecode'; };
+            return function () {
+              if (prop === '_getMeta') {
+                var ep = state.disrupted ? (++state.disruption.epoch) : 0;
+                return ep
+                  ? { consts: ['decoy_' + ep], code: [1, ep & 7, 46] }
+                  : { consts: ['decoy'], code: [1, 46] };
+              }
+              return state.disrupted
+                ? 'decoy-unmasked-bytecode-' + hash('um|' + state.bootRand + '|' + (++state.disruption.epoch)).slice(0, 8)
+                : 'decoy-unmasked-bytecode';
+            };
           }
           return canary;
         }
         var v = t[prop];
         if (prop === 'toString' && typeof v === 'function') {
           return function () {
+            if (state.disrupted) return 'function __sah_' + hash('ts|' + (++state.disruption.epoch)).slice(0, 6) + '(){ /* [disrupted runtime] */ }';
             if (state.decoy) return 'function __sah(){ /* [decoy runtime] */ }';
             return nativeStr(t);
           };
@@ -305,17 +425,20 @@
       },
       has: function (t, prop) {
         if (typeof prop === 'string' && DECOY_KEYS[prop] !== undefined) {
-          trip('proxyTrap', mode, prop);
+          trip('proxyTrap', opt('vmSelfDefense.proxyTraps.mode'), prop);
           return true;
         }
         return prop in t;
       },
       ownKeys: function (t) {
-        trip('proxyTrap', mode, 'ownKeys');
-        return Reflect.ownKeys(t).concat(['__sahVault', 'emv']);
+        trip('proxyTrap', opt('vmSelfDefense.proxyTraps.mode'), 'ownKeys');
+        var extra = state.disrupted
+          ? ['__sahVault', 'emv', '__sahEpoch_' + (state.disruption.epoch + 1)]
+          : ['__sahVault', 'emv'];
+        return Reflect.ownKeys(t).concat(extra);
       },
       getOwnPropertyDescriptor: function (t, prop) {
-        if (prop === '__sahVault' || prop === 'emv') {
+        if (prop === '__sahVault' || prop === 'emv' || (typeof prop === 'string' && prop.indexOf('__sahEpoch_') === 0)) {
           return { enumerable: true, configurable: true, value: 'decoy-vault' };
         }
         return Reflect.getOwnPropertyDescriptor(t, prop);
@@ -417,22 +540,65 @@
   }
 
   // ---- 8. Workflow disruption / decoy results ----
-  function decoyResult(id, args, meta) {
-    var disrupt = opt('vmSelfDefense.workflowDisruption') || {};
-    var cycles = Math.max(0, Math.min(8, disrupt.decoyCycles || 0));
-    var acc = hash(String(id) + '|' + state.bootRand + '|' + JSON.stringify(Array.prototype.slice.call(args || [])));
+  function pickTemplateConst(meta) {
+    var consts = meta && meta.consts;
+    if (!consts || !consts.length) return null;
+    for (var i = 0; i < consts.length; i++) {
+      var c = consts[i];
+      if (typeof c === 'string' && c.indexOf('__sah_decoy_key_') === 0) continue;
+      if (typeof c === 'number' || typeof c === 'string' || typeof c === 'boolean') return c;
+    }
+    return null;
+  }
+
+  function decoyResult(id, args, meta, rawDecoyValue) {
+    var wf = workflowConfig();
+    var disrupting = state.disrupted || (wf.enabled && wf.mode === 'disrupt');
+    var cycles = wf.enabled
+      ? (disrupting ? Math.max(2, Math.min(8, (wf.decoyCycles || 2) * 2)) : wf.decoyCycles)
+      : 0;
+    var seed = String(id) + '|' + state.bootRand + '|' + safeSerialize(args);
+    if (rawDecoyValue !== undefined) seed += '|raw:' + String(rawDecoyValue).slice(0, 128);
+    if (disrupting) {
+      state.disrupted = true;
+      state.disruption.active = true;
+      state.disruption.mode = 'disrupt';
+      state.disruption.epoch++;
+      state.disruption.disruptedCalls++;
+      state.disruption.lastTargetId = id;
+      state.hits.antiLLM = true;
+      seed += '|epoch:' + state.disruption.epoch;
+    } else {
+      state.disruption.decoyRuns++;
+      state.disruption.lastTargetId = id;
+    }
+    var acc = hash(seed);
     for (var i = 0; i < cycles; i++) acc = hash(acc + '|' + i);
-    // Plausible-looking but wrong deterministic result, consistent within a session
+    // Plausible-looking wrong result: stable in decoy mode, drifting across calls in disrupt mode.
     var n = parseInt(acc.slice(0, 8), 16) % 100003;
-    var orig = meta && meta.consts && meta.consts.length ? meta.consts[0] : null;
+    var orig = pickTemplateConst(meta);
     if (typeof orig === 'number') return orig + n - 7;
     if (typeof orig === 'string') return orig + '_' + acc.slice(0, 4);
+    if (typeof orig === 'boolean') return (n & 1) === 1;
     return n;
   }
 
-  // Called by VM before executing a function
-  function beforeExec(id, meta, args) {
-    if (!conf.enabled) return null;
+  function finalizeDecoy(id, args, meta, rawDecoyValue, steps) {
+    state.decoyExecutions++;
+    state.decoySteps += (steps || 0);
+    var wf = workflowConfig();
+    if (wf.enabled && wf.mode === 'deny') {
+      state.denied = true;
+      state.disruption.active = true;
+      state.disruption.mode = 'deny';
+      state.disruption.deniedCalls++;
+      throw denyError();
+    }
+    return decoyResult(id, args, meta, rawDecoyValue);
+  }
+
+  function shouldDecoy(id, meta, args) {
+    if (!conf.enabled) return false;
     try {
       checkIntegrity(false);
       checkHooks(false);
@@ -441,12 +607,16 @@
       breakpointProbe(false);
     } catch (e) {
       // 'deny' mode throws; do not swallow a deliberate denial
-      if (state.decoy && /SAH: protected runtime/.test(e.message)) throw e;
+      if ((state.decoy || state.denied) && /SAH: protected runtime/.test(e.message)) throw e;
     }
-    if (state.decoy) {
-      return decoyResult(id, args, meta);
-    }
-    return null;
+    if (state.denied) throw denyError();
+    return !!(state.decoy || state.disrupted);
+  }
+
+  // Called by VM before executing a function (kept for backward compatibility)
+  function beforeExec(id, meta, args) {
+    if (!shouldDecoy(id, meta, args)) return null;
+    return finalizeDecoy(id, args, meta, undefined, 0);
   }
 
   // Called by VM to check duration of an execution (breakpoint on dispatch)
@@ -460,13 +630,30 @@
   }
 
   function snapshot() {
+    var wf = workflowConfig();
     return {
       enabled: conf.enabled,
       response: conf.response,
       hits: Object.assign({}, state.hits),
       decoy: state.decoy,
+      disrupted: state.disrupted,
+      denied: state.denied,
       reason: state.reason,
       checks: state.checks,
+      decoyExecutions: state.decoyExecutions,
+      decoySteps: state.decoySteps,
+      workflowDisruption: {
+        enabled: wf.enabled,
+        mode: wf.mode,
+        decoyCycles: wf.decoyCycles,
+        active: state.disruption.active,
+        epoch: state.disruption.epoch,
+        events: state.disruption.events,
+        decoyRuns: state.disruption.decoyRuns,
+        disruptedCalls: state.disruption.disruptedCalls,
+        deniedCalls: state.disruption.deniedCalls,
+        lastTargetId: state.disruption.lastTargetId
+      },
       fingerprint: fingerprint(),
       liveDigest: liveDigest(),
       hasRuntimeSignal: opt('virtualDebug.antiLLM.enabled')
@@ -475,6 +662,8 @@
 
   function init(cfg, sah, guard) {
     conf = merge(DEFAULTS, cfg || {});
+    var wf = workflowConfig();
+    state.disruption.mode = wf.mode;
     sahRef = sah || null;
     guardRef = guard || null;
     capturedSource('exec', sahRef && sahRef.exec);
@@ -502,6 +691,8 @@
     runtimeProof: runtimeProof,
     liveDigest: liveDigest,
     decoyResult: decoyResult,
+    shouldDecoy: shouldDecoy,
+    finalizeDecoy: finalizeDecoy,
     beforeExec: beforeExec,
     afterExec: afterExec,
     snapshot: snapshot

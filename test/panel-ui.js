@@ -288,70 +288,92 @@ test('migration keeps a custom execution pool and an explicit instruction fusion
   });
 });
 
-test('migration keeps custom call paths and offers only current diagnostic modes in every locale', async t => {
+test('panel exposes all defense response modes and workflow disruption controls in every locale', async t => {
   const original = {
     strength: 'max',
     vm: { isa: { handlerVariants: 3 } },
-    defense: { response: 'deny' },
-    overrides: { 'defense.vmSelfDefense.workflowDisruption.mode': 'report' }
+    defense: { response: 'deny', vmSelfDefense: { workflowDisruption: { mode: 'report' } } },
+    overrides: { 'vm.isa.threadedDispatch': true }
   };
   const page = await open(t, original);
   const { byId: $, file, flush, edit } = page;
   const count = $('option-vm.isa.handlerVariants');
   const response = $('option-defense.response');
+  const wfEnabled = $('option-defense.vmSelfDefense.workflowDisruption.enabled');
+  const wfMode = $('option-defense.vmSelfDefense.workflowDisruption.mode');
   assert.equal(count.valueAsNumber, 3);
-  assert.equal(response.value, 'report');
-  assert.equal($('legacyPaths').children.length, 2);
+  assert.equal(response.value, 'deny');
+  assert.equal(wfEnabled.checked, true);
+  assert.equal(wfMode.value, 'report');
+  assert.equal($('legacyPaths').children.length, 1);
   for (const locale of ['Eng', 'TW_ZH', 'ZH_CN']) {
     $('locale').value = locale;
     await $('locale').onchange();
-    const labels = require('../root/sahanaz1337/i18n/' + locale + '.json').enums['defense.response'];
-    assert.deepEqual(response.children.map(item => item.value), ['perCheck', 'report', 'warn']);
+    const enums = require('../root/sahanaz1337/i18n/' + locale + '.json').enums;
+    const labels = enums['defense.response'];
+    assert.deepEqual(response.children.map(item => item.value), ['perCheck', 'report', 'warn', 'decoy', 'disrupt', 'deny']);
     for (const item of response.children) assert.equal(item.text, labels[item.value]);
+    const wfLabels = enums['defense.vmSelfDefense.workflowDisruption.mode'];
+    assert.deepEqual(wfMode.children.map(item => item.value), ['report', 'decoy', 'disrupt', 'deny']);
+    for (const item of wfMode.children) assert.equal(item.text, wfLabels[item.value]);
   }
   $('migrate').click();
   await flush();
   assert.equal($('legacy').hidden, true);
   assert.equal(count.valueAsNumber, 3);
-  assert.equal(response.value, 'report');
+  assert.equal(response.value, 'deny');
+  assert.equal(wfMode.value, 'report');
   $('export').click();
   assert.deepEqual(JSON.parse(await page.blob.text()), {
     strength: 'max', vm: { isa: { handlerVariants: 3 } },
-    defense: {}, overrides: { 'defense.response': 'report' }
+    defense: { response: 'deny', vmSelfDefense: { workflowDisruption: { mode: 'report' } } },
+    overrides: {}
   });
   $('undo').click();
   assert.equal($('legacy').hidden, false);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), original);
   edit('defense.response', 'warn');
+  edit('defense.vmSelfDefense.workflowDisruption.mode', 'disrupt');
   await flush();
   $('migrate').click();
   await flush();
   await $('save').click();
   assert.equal(response.value, 'warn');
+  assert.equal(wfMode.value, 'disrupt');
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), {
     strength: 'max', vm: { isa: { handlerVariants: 3 } },
-    defense: { response: 'warn' }, overrides: {}
+    defense: { response: 'warn', vmSelfDefense: { workflowDisruption: { mode: 'disrupt' } } },
+    overrides: {}
   });
 });
 
-test('template values chosen on max are saved as explicit call and diagnostic overrides', async t => {
+test('template values chosen on max are saved as explicit handler, response and disruption overrides', async t => {
   const { byId: $, file, edit, flush } = await open(t, { strength: 'max' });
   const count = $('option-vm.isa.handlerVariants');
   const response = $('option-defense.response');
+  const wfMode = $('option-defense.vmSelfDefense.workflowDisruption.mode');
   assert.equal(count.valueAsNumber, 8);
-  assert.equal(response.value, 'report');
+  assert.equal(response.value, 'decoy');
+  assert.equal(wfMode.value, 'disrupt');
   edit('vm.isa.handlerVariants', '9');
   assert.equal(count.getAttribute('aria-invalid'), 'true');
   assert.equal($('save').disabled, true);
   edit('vm.isa.handlerVariants', '1');
   edit('defense.response', 'perCheck');
+  edit('defense.vmSelfDefense.workflowDisruption.mode', 'decoy');
   await flush();
   await $('save').click();
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), {
-    strength: 'max', overrides: { 'vm.isa.handlerVariants': 1, 'defense.response': 'perCheck' }
+    strength: 'max',
+    overrides: {
+      'vm.isa.handlerVariants': 1,
+      'defense.response': 'perCheck',
+      'defense.vmSelfDefense.workflowDisruption.mode': 'decoy'
+    }
   });
   assert.equal(count.valueAsNumber, 1);
   assert.equal(response.value, 'perCheck');
+  assert.equal(wfMode.value, 'decoy');
 });
 
 test('migration preserves all eight restored server fields, including false and template-valued overrides', async t => {

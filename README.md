@@ -116,7 +116,7 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 124 个现行字段、62 个旧字段的迁移信息、五档预设与三套翻译 |
+| [配置目录](root/sahanaz1337/) | 126 个现行字段、60 个旧字段的迁移信息、五档预设与三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |
