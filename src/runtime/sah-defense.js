@@ -41,7 +41,8 @@
       h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) | 0;
       h2 = Math.imul(h2 + s.charCodeAt(i) + (h2 << 6) + (h2 >>> 2), 0x85ebca6b) | 0;
     }
-    return ((h >>> 0).toString(16) + (h2 >>> 0).toString(16));
+    // Preserve both unsigned 32-bit fields, including their leading zeroes.
+    return (h >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
   }
 
   function now() {

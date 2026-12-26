@@ -56,7 +56,7 @@
 | 41 | `JMP_IF_TRUE` | target | 弹出条件，真则跳 |
 | 42 | `JMP_IF_NULLISH` | target | 栈顶为 null/undefined 则跳（保留栈顶值） |
 | 43 | `CALL` | argc | f(...args) |
-| 44 | `CALL_METHOD` | argc | obj[k](...args) |
+| 44 | `CALL_METHOD` | argc | `obj[k](...args)` |
 | 45 | `NEW` | argc | Reflect.construct(C,args) |
 | 46 | `RET` | - | 弹出并返回 |
 | 47 | `GET_PROP` | constIdx / slot | obj[name] |

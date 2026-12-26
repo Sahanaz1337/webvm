@@ -141,3 +141,12 @@ test('HTML placement skips header elements and filename mentions', () => {
   assert.match(result, /<body class="app">\s*<script/);
   assert.equal(injectTags(result, tags), result);
 });
+
+test('fallback hexadecimal serialization always includes both full 32-bit fields', () => {
+  const vm = require('node:vm');
+  const sandbox = vm.createContext({});
+  vm.runInContext(fs.readFileSync(require.resolve('../src/runtime/sah-defense.js'), 'utf8'), sandbox);
+  for (let i = 0; i < 128; i++) {
+    assert.match(sandbox.__sahDefense.runtimeProof(), /^[0-9a-f]{16}$/);
+  }
+});
