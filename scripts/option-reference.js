@@ -8,7 +8,7 @@ function reference() {
   const groups = optionScopes();
   const lines = [
     '# 配置字段索引', '',
-    '[首页](../README.md) · [升级指南](configuration.md#迁移到-0120) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)', '',
+    '[首页](../README.md) · [升级指南](configuration.md#迁移到-0130) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)', '',
     '运行 `node scripts/option-reference.js` 可以从字段表重新生成本页。每个字段只列一次。默认值来自基础模板，各档位的合并结果见 `plan --json`。', '',
     '用途说明字段由哪部分读取。受上级开关限制的配置、仅用于描述的字段，以及服务端参数，都不能用来推断某个文件已转换。通过 `build --json` 查看实际结果。', '',
     '| 用途 | 字段数 |', '| --- | ---: |'

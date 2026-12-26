@@ -1,19 +1,47 @@
-# WebVM 0.12.0 实测记录
+# WebVM 0.13.0 实测记录
 
-[首页](../README.md) · [配置迁移](configuration.md#迁移到-0120) · [服务端接入](attestation.md) · [字段索引](options.md)
+[首页](../README.md) · [配置迁移](configuration.md#迁移到-0130) · [服务端接入](attestation.md) · [字段索引](options.md)
+
+## 0.13.0 的执行统计
+
+保留 0.12.0 的全部 16 份脚本、17 个函数和 38 组输入。Node 18、20、22、24 每版均为 38/38 一致。两版均有 9 个嵌套、5 个单层、3 个原生回退，嵌套比例为 52.94%。下表只统计另外的[执行实例测试](https://github.com/Sahanaz1337/webvm/blob/main/test/execution.js)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `max` 下调用 `invoice` 16 次 | 8 个执行实例各用 2 次，合并 48 对指令，结束时占用 0 |
+| 同一输入切换合并选项 | 单次 `invoice` 的合并次数分别为 3 和 0，返回值及 getter 访问顺序一致 |
+| 两个实例发生三层重入 | 临时分配 1 次，内部抛出的对象保持身份，外层正常返回 52 |
+| 单个实例复用 | 两个闭包保持独立，异常后可以复用，异步函数和生成器挂起时占用 0 |
+
+## 8 个函数的行为对照
+
+[原始样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-fixtures.js)中 `account` 与 `add` 共用同一文件。8 个函数合计 7 份脚本、13 组原有输入，额外的[行为测试](https://github.com/Sahanaz1337/webvm/blob/main/test/observable-behavior.js)按函数单独核对。浏览器测试将原生脚本与产物放在两个独立的页面中。
+
+| 函数 | 本次路径 | 对照结果 |
+| --- | --- | --- |
+| `invoice` | 单层 | 属性读取和数值转换顺序相同。Node 中 `null` 和 `undefined` 的异常消息与原生一致 |
+| `account` | 单层 | 多次创建的闭包各自保留状态 |
+| `add` | 单层 | 函数名为 `add`，`length` 为 1，转换失败后仍保留原来的值 |
+| `quote` | 单层 | 微任务顺序为 `m1, 5, m2, m3`，拒绝原因保留对象身份，thenable 的 `then` 只读取一次 |
+| `validate` | 单层 | 负数抛出 `RangeError`，对象与负零原样返回 |
+| `peak` | 原生 | 自定义迭代器先完成取值再进行数值转换，抛错时保留原异常 |
+| `subtotal` | 原生 | 直接 `eval` 读取参数与局部变量，数值和字符串结果分别为 `10` 和 `'82'` |
+| `lookup` | 原生 | `with` 保留继承属性的接收对象与 `Symbol.unscopables` 语义 |
+
+三个回退样本均逐字节保留。以上结果只描述这些具体输入和断言。
 
 ## 旧版 max 的 8 项预设
 
-对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。下表中的请求测试使用 Node 参考服务端。
+对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。0.13.0 接入其中 2 项执行设置。下表中的请求测试使用 Node 参考服务端。
 
-| 字段 | 0.10.0 值 | 0.12.0 实测或状态 |
+| 字段 | 0.10.0 值 | 0.13.0 实测或状态 |
 | --- | --- | --- |
 | `protocol.token.bind.ipPrefix` | `true` | 同网段通过，跨网段拒绝。缺少地址时拒绝签票。覆盖 IPv4、IPv6 和 IPv4 映射地址 |
 | `server.edgeFingerprint.enabled` | `true` | 宿主标记缺失时拒绝签票，标记变更时拒绝首次请求和后续 Cookie 请求 |
 | `protocol.pow.maxDifficulty` | `28` | 通过上限校验，越界则配置解析失败。严格模式下不发挑战，兼容模式才使用挑战难度 |
-| `vm.isa.enginePoolSize` | `8` | 旧键，未实现引擎池 |
+| `vm.isa.enginePoolSize` | `8` | 同一解释器的 8 个同步执行实例，分别复用操作栈和局部存储 |
 | `vm.isa.handlerVariants` | `8` | 旧键，未实现多种处理器版本 |
-| `vm.isa.superOps` | `true` | 旧键，未实现超级指令 |
+| `vm.isa.superOps` | `true` | 支持 4 种相邻指令的运行时合并 |
 | `defense.response` | `decoy` | 旧键，未实现全局响应设置 |
 | `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 旧键，未实现此模式 |
 
@@ -31,7 +59,7 @@
 
 [服务端设置测试](https://github.com/Sahanaz1337/webvm/blob/main/test/server-options.js)覆盖只传档位、传入解析后的配置和显式覆盖。[上下文测试](https://github.com/Sahanaz1337/webvm/blob/main/test/request-context.js)枚举 3 个绑定开关的全部 8 种组合。[面板测试](https://github.com/Sahanaz1337/webvm/blob/main/test/panel-ui.js)检查迁移、撤销、保存和关联设置的状态。
 
-## JavaScript 行为对照
+## 0.11.0 与 0.12.0 的行为对照
 
 同一份[测试样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-compat.js)包含 16 份文件、17 个函数和 38 组输入。对照版本为 `25d89cf`。每组先在独立环境执行原始脚本，再加载打包产物并执行同一输入，逐项比较返回值或异常类型。
 
@@ -59,7 +87,7 @@
 
 ```sh
 npm ci
-node --test test/language-compat.js test/server-options.js test/request-context.js test/panel-ui.js
+node --test test/language-compat.js test/observable-behavior.js test/execution.js test/panel-ui.js
 npm test
 npm --prefix integration ci --ignore-scripts
 npm run test:integration

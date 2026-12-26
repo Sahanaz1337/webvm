@@ -45,14 +45,42 @@ test('each current field has a declared consumer, and every preset omits all ret
     const actual = flatten(resolved);
     for (const k of scopes.legacy) assert.equal(Object.hasOwn(actual, k), false, k);
   }
-  for (const k of ['vm.isa.enginePoolSize', 'vm.isa.metamorphic', 'vm.isa.handlerVariants',
-    'vm.isa.keyedDispatch', 'vm.isa.threadedDispatch', 'vm.isa.superOps',
+  for (const k of ['vm.isa.metamorphic', 'vm.isa.handlerVariants',
+    'vm.isa.keyedDispatch', 'vm.isa.threadedDispatch',
     'vm.registers.indexXor', 'vm.registers.valueXor', 'shell.chunkEncryption.enabled',
     'shell.nestedVm.enabled', 'vm.nested.threshold', 'vm.bytecodeEncryption.enabled']) {
     assert.ok(scopes.legacy.includes(k), k);
   }
   assert.ok(scopes.build.includes('vm.nested.enabled'));
   assert.ok(scopes.server.includes('defense.virtualDebug.antiLLM.requireRuntimeProof'));
+});
+
+test('execution pool and instruction fusion are bounded build settings with max-only presets', () => {
+  const pool = 'vm.isa.enginePoolSize';
+  const fusion = 'vm.isa.superOps';
+  const { build } = optionScopes();
+  assert.ok(build.includes(pool) && build.includes(fusion));
+  for (const [strength, preset] of Object.entries(presets)) {
+    const max = strength === 'max';
+    assert.equal(Object.hasOwn(preset, pool), max);
+    assert.equal(Object.hasOwn(preset, fusion), max);
+    const { resolved, diagnostics } = resolveProjectConfig({ ...full, strength });
+    assert.deepEqual(diagnostics, []);
+    assert.equal(resolved.vm.isa.enginePoolSize, max ? 8 : 1);
+    assert.equal(resolved.vm.isa.superOps, max);
+  }
+  for (const size of [1, 5, 32]) {
+    const cfg = { strength: 'max', overrides: { [pool]: size, [fusion]: false } };
+    const result = resolveProjectConfig(cfg);
+    assert.deepEqual(result.diagnostics, []);
+    assert.equal(result.resolved.vm.isa.enginePoolSize, size);
+    assert.equal(result.resolved.vm.isa.superOps, false);
+    assert.deepEqual(resolveProjectConfig(result.resolved), result);
+  }
+  for (const value of [0, 33, 1.5, '8', true]) {
+    assert.throws(() => resolveProjectConfig({ vm: { isa: { enginePoolSize: value } } }), /enginePoolSize/);
+  }
+  assert.throws(() => resolveProjectConfig({ overrides: { [fusion]: 'false' } }), /superOps/);
 });
 
 test('retired fields are marked in all editor schemas, not initialized as active defaults', () => {
@@ -70,7 +98,7 @@ test('retired fields are marked in all editor schemas, not initialized as active
 
 test('unsupported settings are visible in every tool and strict builds leave output unchanged', t => {
   const opts = project(t, { 'index.js': 'function increment(x){return x+1}' }, {
-    strength: 'max', vm: { isa: { enginePoolSize: 8 } },
+    strength: 'max', vm: { isa: { threadedDispatch: true } },
     overrides: { 'vm.isa.handlerVariants': 8, 'shell.chunkEncryption.enabled': true }
   });
   const plan = planBuild(opts);
@@ -83,11 +111,11 @@ test('unsupported settings are visible in every tool and strict builds leave out
     assert.equal(report.ok, false);
     assert.deepEqual(report.diagnostics, plan.diagnostics);
     if (report.resolved) {
-      assert.equal(report.resolved.vm.isa.enginePoolSize, undefined);
+      assert.equal(report.resolved.vm.isa.threadedDispatch, undefined);
       assert.deepEqual(report.resolved.overrides, {});
     }
   }
-  assert.throws(() => pack({ ...opts, strict: true }), /enginePoolSize/);
+  assert.throws(() => pack({ ...opts, strict: true }), /threadedDispatch/);
   assert.equal(fs.existsSync(opts.output), false);
   assert.deepEqual(pack(opts).diagnostics, plan.diagnostics);
 });
@@ -205,6 +233,8 @@ test('plan separates conditional options from effective values and file-based re
   assert.equal(plan.coverage, undefined);
   const off = JSON.parse(run('plan', '--strength', 'off', '--json').stdout);
   assert.equal(off.inactive['vm.nested.enabled'], 'vm.enabled');
+  assert.equal(off.inactive['vm.isa.enginePoolSize'], 'vm.enabled');
+  assert.equal(off.inactive['vm.isa.superOps'], 'vm.enabled');
   assert.equal(off.inactive['ast.stringArray.encoding'], 'ast.stringArray.enabled');
   assert.equal(off.inactive['shell.integrity.enabled'], 'shell.enabled');
   for (const path of Object.keys(off.inactive)) assert.ok(!off.scopes.legacy.includes(path));
@@ -218,6 +248,8 @@ test('native argument spread retains receiver, iterable order and argument count
   const opts = project(t, { 'call.js': source });
   const summary = pack(opts);
   assert.equal(summary.coverage.functions[0].reason, 'spread');
+  assert.equal(fs.readFileSync(path.join(opts.output, 'call.js'), 'utf8'), source);
+  assert.deepEqual(summary.coverage.dynamicScopeFiles, []);
   const host = { name: 'receiver', accept(...values) { return [this.name, ...values]; } };
   const context = vm.createContext({ host, values: new Set([2, 3]) });
   vm.runInContext(fs.readFileSync(path.join(opts.output, 'call.js'), 'utf8'), context);

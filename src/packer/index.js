@@ -70,6 +70,7 @@ function render(build, output, options) {
       const code = fs.readFileSync(srcPath, 'utf8');
       let outCode = code;
       let dynamicScope = false;
+      let allNative = false;
       if (vmEnabled) {
         const isa = config.vm.isa || {};
         const dbg = config.defense && config.defense.virtualDebug ? config.defense.virtualDebug : {};
@@ -92,6 +93,9 @@ function render(build, output, options) {
         });
         nextId = res.nextId;
         dynamicScope = res.dynamicScope;
+        // If every function had to stay native, AST rewriting can still change
+        // source text and add observable global reads to an untouched call.
+        allNative = res.coverage.total > 0 && res.coverage.total === res.coverage.fallback;
         for (const key of ['total', 'nested', 'single', 'fallback', 'skipped']) {
           summary.coverage[key] += res.coverage[key];
         }
@@ -113,8 +117,8 @@ function render(build, output, options) {
           continue;
         }
       }
-      if (dynamicScope) {
-        summary.coverage.dynamicScopeFiles.push(relPosix);
+      if (dynamicScope || allNative) {
+        if (dynamicScope) summary.coverage.dynamicScopeFiles.push(relPosix);
         fs.copyFileSync(srcPath, outPath);
         continue;
       }
@@ -166,11 +170,16 @@ function render(build, output, options) {
   if (needRuntime) {
     const defensePath = path.resolve(__dirname, '..', 'runtime', 'sah-defense.js');
     const defenseCfg = config.defense || null;
+    const execution = {
+      enginePoolSize: config.vm.isa.enginePoolSize,
+      superOps: config.vm.isa.superOps
+    };
     const poly = config.shell && config.shell.loaderStub && config.shell.loaderStub.polymorphicPerBuild;
     const buildTag = poly ? '/* sah-build-' + crypto.randomBytes(8).toString('hex') + ' */\n' : '';
     runtimeSrc = buildTag + fs.readFileSync(blake3Path, 'utf8') + '\n' +
       fs.readFileSync(defensePath, 'utf8') + '\n' +
       'var __SAH_DEFENSE_CONFIG__ = ' + JSON.stringify(defenseCfg) + ';\n' +
+      'var __SAH_EXECUTION_OPTIONS__ = ' + JSON.stringify(execution) + ';\n' +
       fs.readFileSync(runtimePath, 'utf8');
     const needsMini = definitions.some((d) => d.nested);
     let miniLine = '';

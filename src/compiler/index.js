@@ -941,6 +941,13 @@ function buildMeta(em, id, opts) {
     code: []
   };
 
+  if (em.parent) {
+    const name = em.fnPath ? reportName(em.fnPath) : fnDisplayName(em.node);
+    const boundary = em.node.params.findIndex(p => t.isAssignmentPattern(p) || t.isRestElement(p));
+    meta.closureName = name === '(anonymous)' ? '' : name;
+    meta.closureLength = boundary < 0 ? em.node.params.length : boundary;
+  }
+
   // Decoy bytecode: unreachable encrypted region + plausible fake constants.
   // Static dumping sees fake key material; decoy-mode execution runs this region.
   const decoyCount = opts.decoyBytecode === undefined
@@ -1054,6 +1061,27 @@ function reportName(p) {
   if (!owner.computed && t.isIdentifier(owner.key)) return owner.key.name;
   if (t.isPrivateName(owner.key)) return '#' + owner.key.id.name;
   return fnDisplayName(node);
+}
+
+// The source's own async function must await each suspension. Wrapping a
+// second driver Promise changes when the result reaches a caller's .then().
+function asyncFunctionBody(em, call) {
+  const uid = name => em.fnPath.scope.generateUidIdentifier(name).name;
+  const it = uid('iterator'), step = uid('step'), value = uid('value'), error = uid('error');
+  const body = parser.parse(`async function wrapper() {
+    const ${it} = begin();
+    let ${step} = ${it}.next();
+    while (!${step}.done) {
+      let ${value};
+      try { ${value} = await ${step}.value; }
+      catch (${error}) { ${step} = ${it}.throw(${error}); continue; }
+      ${step} = ${it}.next(${value});
+    }
+    return ${step}.value;
+  }`).program.body[0].body;
+  call.arguments.push(t.booleanLiteral(true));
+  body.body[0].declarations[0].init = call;
+  return body;
 }
 
 function reportCoverage(records) {
@@ -1202,9 +1230,11 @@ function compileSource(source, opts = {}) {
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
       t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
     ]);
-    node.body = t.blockStatement([
-      t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
-    ]);
+    node.body = node.async && !node.generator
+      ? asyncFunctionBody(em, execCall)
+      : t.blockStatement([
+        t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
+      ]);
   }
 
   // Only committed definitions count. A closure emitted by a selected parent

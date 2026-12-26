@@ -32,7 +32,9 @@
     },
     "isa": {
       "opcodeRandomization": true,
-      "handlerDecoys": true
+      "enginePoolSize": 1,
+      "handlerDecoys": true,
+      "superOps": false
     },
     "antiDebugTiming": {
       "enabled": false

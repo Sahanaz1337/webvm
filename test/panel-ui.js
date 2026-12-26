@@ -231,13 +231,13 @@ test('conflict keeps edits through cancel, another preview and failed reload unt
 test('legacy fields never appear as active controls and draft migration can be undone', async t => {
   const original = {
     strength: 'max',
-    vm: { isa: { enginePoolSize: 8, handlerDecoys: false } },
+    vm: { isa: { handlerVariants: 8, handlerDecoys: false } },
     detectors: { mode: 'block' },
     overrides: { 'vm.registers.valueXor': true, 'ast.stringArray.encoding': 'rc4', 'vm.coverage': 0.9 }
   };
   const page = await open(t, original);
   const { byId: $, flush } = page;
-  assert.equal($('option-vm.isa.enginePoolSize'), undefined);
+  assert.equal($('option-vm.isa.handlerVariants'), undefined);
   assert.equal($('legacy').hidden, false);
   assert.equal($('legacyPaths').children.length, 4);
   $('migrate').click();
@@ -252,6 +252,39 @@ test('legacy fields never appear as active controls and draft migration can be u
   assert.deepEqual(JSON.parse(fs.readFileSync(page.file)), {
     strength: 'max', vm: { isa: { handlerDecoys: false } }, detectors: {},
     overrides: { 'ast.stringArray.encoding': 'xor-base64', 'vm.coverage': 0.9, 'detectors.mode': 'score' }
+  });
+});
+
+test('migration keeps a custom execution pool and an explicit instruction fusion opt-out on max', async t => {
+  const original = {
+    strength: 'max',
+    vm: { isa: { enginePoolSize: 5, handlerVariants: 8 } },
+    overrides: { 'vm.isa.superOps': false, 'vm.isa.keyedDispatch': true }
+  };
+  const { byId: $, file, flush, edit, revert } = await open(t, original);
+  const pool = $('option-vm.isa.enginePoolSize');
+  const fusion = $('option-vm.isa.superOps');
+  assert.equal(pool.valueAsNumber, 5);
+  assert.equal(fusion.checked, false);
+  assert.equal($('legacyPaths').children.length, 2);
+  $('migrate').click();
+  await flush();
+  assert.equal($('legacy').hidden, true);
+  edit('vm.isa.enginePoolSize', '1');
+  edit('vm.isa.superOps', true);
+  await flush();
+  assert.equal(pool.valueAsNumber, 1);
+  assert.equal(fusion.checked, true);
+  revert('vm.isa.enginePoolSize');
+  revert('vm.isa.superOps');
+  await flush();
+  assert.equal(pool.valueAsNumber, 5);
+  assert.equal(fusion.checked, false);
+  await $('save').click();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), {
+    strength: 'max',
+    vm: { isa: { enginePoolSize: 5 } },
+    overrides: { 'vm.isa.superOps': false }
   });
 });
 
@@ -271,7 +304,7 @@ test('migration preserves all eight restored server fields, including false and 
   };
   const original = structuredClone(current);
   original.protocol.pow.adaptive = true;
-  original.overrides['vm.isa.enginePoolSize'] = 8;
+  original.overrides['vm.isa.handlerVariants'] = 8;
   const page = await open(t, original);
   const { byId: $, flush, file } = page;
   const checkValues = () => {

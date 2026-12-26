@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pack } from '../../src/packer/index.js';
+import fixtures from '../../test/language-fixtures.js';
 
 const groups = [
   {
@@ -85,3 +86,87 @@ for (const { title, sources, cases } of groups) {
     }
   });
 }
+
+async function observeSamples(page, folder, files) {
+  await page.evaluate(() => { globalThis.samples = {}; });
+  for (const file of files) await page.addScriptTag({ path: path.join(folder, file) });
+  return page.evaluate(async () => {
+    const { invoice, account, quote, validate, peak, subtotal, lookup } = globalThis.samples;
+    function thrownName(fn) {
+      try { fn(); } catch (error) { return error.name; }
+      return null;
+    }
+    const add = account(10);
+    const other = account(50);
+    const order = [];
+    const quoted = quote(Promise.resolve(1)).then(value => { order.push(value); });
+    const markers = Promise.resolve()
+      .then(() => { order.push('m1'); })
+      .then(() => { order.push('m2'); })
+      .then(() => { order.push('m3'); });
+    await Promise.all([quoted, markers]);
+    const item = {};
+    const orderLine = Object.create({ quantity: item });
+    return {
+      invoice: [invoice({ price: 20, qty: 4, discount: 2 }), thrownName(() => invoice(null))],
+      account: [add(3), other(4), add(-5), other(0)],
+      add: [add.name, add.length],
+      quote: order,
+      validate: [thrownName(() => validate(-1)), Object.is(validate(-0), -0)],
+      peak: [peak(new Set([3, 5, 3])), peak([]), thrownName(() => peak(null))],
+      subtotal: [subtotal(8), subtotal('8')],
+      lookup: [lookup({ quantity: 6 }), lookup(orderLine) === item]
+    };
+  });
+}
+
+test('max / observable values, function metadata and microtask order', async ({ page, context }, testInfo) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'webvm-browser-observable-'));
+  try {
+    const input = path.join(root, 'dist');
+    const output = path.join(root, 'out');
+    mkdirSync(input);
+    const sampleNames = {
+      invoice: 'invoice', 'mutable-closure': 'account', async: 'quote', exception: 'validate',
+      spread: 'peak', 'direct-eval': 'subtotal', with: 'lookup'
+    };
+    const files = Object.entries(sampleNames).map(([name, key]) => {
+      const file = name + '.js';
+      const fixture = fixtures.find(f => f.name === name);
+      expect(fixture, name).toBeDefined();
+      writeFileSync(path.join(input, file), 'globalThis.samples.' + key + ' = ' + fixture.source + ';\n');
+      return file;
+    });
+    const result = pack({ input, output, config: { strength: 'max' }, strict: true });
+    testInfo.annotations.push({
+      type: 'coverage',
+      description: result.coverage.functions.map(fn => fn.name + '=' + fn.status).join(', ')
+    });
+    expect(result.coverage.total).toBe(8);
+    expect(result.coverage.skipped).toBe(0);
+    expect(result.coverage.functions.map(fn => fn.name).sort()).toEqual([...Object.values(sampleNames), 'add'].sort());
+    expect(result.virtualized).toBe(5);
+    expect(result.coverage.fallback).toBe(3);
+
+    const nativePage = await context.newPage();
+    const errors = [];
+    for (const target of [nativePage, page]) target.on('pageerror', error => errors.push(error.message));
+    const expected = await observeSamples(nativePage, input, files);
+    const actual = await observeSamples(page, output, ['sah-runtime.js', ...files]);
+    expect(errors).toEqual([]);
+    // Only error classes are portable across browser engines.
+    expect(expected).toEqual({
+      invoice: [78, 'TypeError'], account: [13, 54, 8, 54], add: ['add', 1],
+      quote: ['m1', 5, 'm2', 'm3'], validate: ['RangeError', true],
+      peak: [5, -Infinity, 'TypeError'], subtotal: [10, '82'], lookup: [6, true]
+    });
+    expect(actual).toEqual(expected);
+    const stats = await page.evaluate(() => globalThis.__sah.executionStats());
+    expect(stats.enginePoolSize).toBe(8);
+    expect(stats.calls.every(count => count > 0)).toBe(true);
+    expect(stats.busy).toBe(0);
+    expect(stats.fusedPairs).toBeGreaterThan(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

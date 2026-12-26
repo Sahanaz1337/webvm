@@ -65,6 +65,8 @@
     "max": {
       "vm.coverage": 1.0,
       "vm.scoreThreshold": 0,
+      "vm.isa.enginePoolSize": 8,
+      "vm.isa.superOps": true,
       "vm.antiDebugTiming.enabled": true,
       "detectors.items.devtools.enabled": true,
       "detectors.items.debuggerTiming.enabled": true,

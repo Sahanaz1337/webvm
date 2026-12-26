@@ -84,14 +84,62 @@
     return out;
   }
 
-  function* run(fn, args, thisArg, upcells) {
+  // Identical synchronous execution instances reuse only scratch arrays.
+  // A suspended iterator owns its own storage, as do calls beyond capacity.
+  var execution = typeof __SAH_EXECUTION_OPTIONS__ === 'undefined' ? {} : __SAH_EXECUTION_OPTIONS__;
+  var capacity = execution && execution.enginePoolSize;
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 32) capacity = 1;
+  var superOps = !!(execution && execution.superOps === true);
+  var engines = [], cursor = 0, overflow = 0, fusedPairs = 0;
+  for (var ei = 0; ei < capacity; ei++) {
+    engines.push({ busy: false, calls: 0, slots: [], stack: [] });
+  }
+
+  function executionStats() {
+    return {
+      enginePoolSize: engines.length, superOps: superOps, fusedPairs: fusedPairs,
+      overflow: overflow,
+      calls: engines.map(function (engine) { return engine.calls; }),
+      busy: engines.filter(function (engine) { return engine.busy; }).length
+    };
+  }
+
+  function runSync(fn, args, thisArg, upcells) {
+    var engine;
+    for (var i = 0; i < engines.length; i++) {
+      var index = (cursor + i) % engines.length;
+      if (!engines[index].busy) {
+        engine = engines[index];
+        cursor = (index + 1) % engines.length;
+        engine.busy = true;
+        engine.calls++;
+        break;
+      }
+    }
+    if (!engine) overflow++;
+    try {
+      var result = run(fn, args, thisArg, upcells, engine).next();
+      if (!result.done) throw new Error('SAH: sync function yielded');
+      return result.value;
+    } finally {
+      if (engine) {
+        // Never retain arguments, return values or exception objects.
+        // Captures live in separate cells, never in these recycled arrays.
+        engine.stack.length = engine.slots.length = 0;
+        engine.busy = false;
+      }
+    }
+  }
+
+  function* run(fn, args, thisArg, upcells, engine) {
     upcells = upcells || [];
     var code = fn._decoded || (fn._decoded = unmask(fn));
     var perm = fn.perm || null;
     var K = fn.consts;
-    var stack = [];
+    var stack = engine ? engine.stack : [];
     var sp = 0;
-    var slots = new Array(fn.slots);
+    var slots = engine ? engine.slots : [];
+    slots.length = fn.slots;
     for (var i = 0; i < slots.length; i++) slots[i] = undefined;
     var argLen = args ? args.length : 0;
     for (i = 0; i < argLen && i < slots.length; i++) slots[i] = args[i];
@@ -124,7 +172,33 @@
             case OPS.PUSH_FALSE: push(false); break;
             case OPS.LOAD_ARG: push(readSlot(code[pc++])); break;
             case OPS.STORE_ARG: writeSlot(code[pc++], pop()); break;
-            case OPS.LOAD_LOCAL: push(readSlot(code[pc++])); break;
+            case OPS.LOAD_LOCAL:
+              a = readSlot(code[pc++]);
+              // Fuse adjacent reads in the interpreter only. The original
+              // instructions and all branch / exception offsets are intact.
+              if (superOps) {
+                b = perm ? perm[code[pc]] : code[pc];
+                if (b === OPS.GET_PROP) {
+                  pc++;
+                  key = K[code[pc++]];
+                  fusedPairs++;
+                  push(a[key]);
+                  break;
+                }
+                if (b === OPS.LOAD_LOCAL || b === OPS.PUSH_K) {
+                  pc++;
+                  push(a);
+                  push(b === OPS.LOAD_LOCAL ? readSlot(code[pc++]) : K[code[pc++]]);
+                  fusedPairs++;
+                  break;
+                }
+                if (b === OPS.RET) {
+                  fusedPairs++;
+                  return a;
+                }
+              }
+              push(a);
+              break;
             case OPS.STORE_LOCAL: writeSlot(code[pc++], pop()); break;
             case OPS.POP: sp--; break;
             case OPS.DUP: push(stack[sp - 1]); break;
@@ -188,7 +262,6 @@
             case OPS.RET: return pop();
             case OPS.GET_PROP:
               obj = pop();
-              if (obj == null) throw new TypeError('Cannot read properties of ' + obj);
               push(obj[K[code[pc++]]]);
               break;
             case OPS.SET_PROP:
@@ -198,7 +271,6 @@
               break;
             case OPS.GET_ELEM:
               key = pop(); obj = pop();
-              if (obj == null) throw new TypeError('Cannot read properties of ' + obj);
               push(obj[key]);
               break;
             case OPS.SET_ELEM:
@@ -299,9 +371,19 @@
   function setMiniId(id) { miniVmId = id; }
 
   function makeClosure(id, ucells) {
-    return function () {
+    var metadata = registry[id];
+    var closure = function () {
       return exec(id, arguments, this, ucells);
     };
+    // Preserve the descriptors of native functions, including arity before
+    // the first default or rest parameter. Older definitions have no fields.
+    if (metadata && metadata.closureLength !== undefined) {
+      Object.defineProperties(closure, {
+        name: { value: metadata.closureName, configurable: true },
+        length: { value: metadata.closureLength, configurable: true }
+      });
+    }
+    return closure;
   }
 
   // Drive VM inner generator with a JS generator to provide full iterator protocol (next/throw/return + yield*)
@@ -329,14 +411,20 @@
     return exec(miniVmId, [fn.nested.code, fn.nested.consts, argArr], null, null);
   }
 
-  function exec(id, args, thisArg, upcells) {
+  function* asyncSteps(gen, t0) {
+    var value = yield* gen;
+    if (defense) defense.afterExec(t0);
+    return value;
+  }
+
+  function exec(id, args, thisArg, upcells, nativeAwait) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
     var t0 = defense ? defense.now() : 0;
     var decoy = defense ? defense.beforeExec(id, fn, args) : null;
     if (decoy !== null && decoy !== undefined) {
-      if (fn.isAsync) return Promise.resolve(decoy);
-      if (fn.isGenerator) return (function* () { return decoy; })();
+      if (fn.isAsync && !nativeAwait) return Promise.resolve(decoy);
+      if (fn.isGenerator || nativeAwait) return (function* () { return decoy; })();
       return decoy;
     }
     if (fn.nested && !fn.isAsync && !fn.isGenerator) {
@@ -344,18 +432,18 @@
       if (defense) defense.afterExec(t0);
       return nv;
     }
+    if (!fn.isAsync && !fn.isGenerator) {
+      var r = runSync(fn, args, thisArg, upcells);
+      if (defense) defense.afterExec(t0);
+      return r;
+    }
     var gen = run(fn, args, thisArg, upcells);
     if (fn.isGenerator) {
       var it = driveGenIterator(gen);
       if (defense) defense.afterExec(t0);
       return it;
     }
-    if (!fn.isAsync) {
-      var r = gen.next();
-      if (!r.done) throw new Error('SAH: sync function yielded');
-      if (defense) defense.afterExec(t0);
-      return r.value;
-    }
+    if (nativeAwait) return asyncSteps(gen, t0);
     return new Promise(function (resolve, reject) {
       function step(method, arg) {
         var res;
@@ -377,6 +465,7 @@
   var api = {
     define: define,
     exec: exec,
+    executionStats: executionStats,
     nextId: function () { return nextId++; },
     OPS: OPS,
     keyOf: keyOf,

@@ -47,7 +47,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 120 个现行字段和 66 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 122 个现行字段和 64 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -141,6 +141,21 @@ module.exports = {
 
 配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`failOnFallback`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
 
+## 迁移到 0.13.0
+
+| 配置项 | 基础值 | max | 用途 |
+| --- | ---: | ---: | --- |
+| `vm.isa.enginePoolSize` | 1 | 8 | 同一解释器可复用的同步执行实例数，接受 1 至 32 的整数 |
+| `vm.isa.superOps` | `false` | `true` | 执行时合并相邻指令，原始指令序列及跳转位置保持不变 |
+
+配置解析器按现有规则处理旧文件。0.10 完整模板中的实例数为 4，保留该值会覆盖 `max` 的 8。使用 `plan --strength max --json` 核对合并结果。需要在 `max` 下固定使用 1 个实例或关闭合并时，将点路径写入 `overrides`。
+
+同步调用依次使用空闲实例。嵌套调用占满实例时，临时分配独立空间。正常返回和抛错都会清空实例的操作栈与局部变量。异步函数和生成器有独立的存储，暂停时不占用同步实例。各实例共享同一份解释器逻辑。
+
+在已加载产物的页面中，`__sah.executionStats()` 返回一份快照。`calls` 按实例统计使用次数，`busy` 为当前占用数，`overflow` 记录临时分配的同步调用次数。`fusedPairs` 统计合并执行的相邻指令对。该统计与源函数数量分开计算。
+
+启用 VM 时，如果文件中所有函数都回退原生，打包器保留整份文件的原始字节，`--fail-on-fallback` 仍会阻止发布。包含已转换函数的混合文件按原流程处理。
+
 ## 迁移到 0.12.0
 
 `strong` 和 `max` 的 `defense.vmSelfDefense.stackValidation.mode` 默认设为 `report`，避免合法调用方的文件名改变业务结果。已显式指定其他响应策略的项目会保留原设置。
@@ -158,7 +173,7 @@ module.exports = {
 
 ### 如何理解档位
 
-`vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，未提供多引擎轮换、多 handler 实现、变形、线程化分发、键控分发或超级指令。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
+`vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，执行实例共用一套指令处理逻辑。多 handler 变体、变形、线程化分发和键控分发仍是旧字段。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
 
 - `vm.nested.enabled` 允许尝试嵌套。内层仅支持有限的数值和控制流语法。异步、生成器、捕获外层绑定、访问对象成员等情况可转为单层，具体以报告为准。
 - `shell.enabled` 与 `shell.integrity.enabled` 共同决定是否生成文件清单。`shell.loaderStub.polymorphicPerBuild` 只添加随机构建注释。

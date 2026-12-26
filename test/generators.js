@@ -10,11 +10,11 @@ const runtimeSrc =
   fs.readFileSync(path.join(__dirname, '..', 'src', 'crypto', 'blake3.js'), 'utf8') + '\n' +
   fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime', 'sah-runtime.js'), 'utf8');
 
-function run(src, expr) {
+function run(src, expr, globals = {}) {
   const r = compileSource(src, { nestedVM: true });
   const sb = {
     console, Math, JSON, Object, Array, String, Number, Boolean, Promise, Reflect, Symbol, Set, Map, Date,
-    TypeError, ReferenceError, Error, RegExp, parseInt, parseFloat
+    RegExp, parseInt, parseFloat, ...globals
   };
   vm.createContext(sb);
   vm.runInContext(runtimeSrc, sb);
@@ -40,8 +40,15 @@ function run(src, expr) {
   });
 
   await t('null destructuring throws TypeError like native JS', () => {
-    const d = run('function f({x} = {}){ return x; } function test(v){ try { return f(v); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } } globalThis.__r = test(null);', 'globalThis.__r');
+    const src = 'function f({x} = {}){ return x; } function test(v){ try { return f(v); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } } globalThis.__r = test(null);';
+    const d = run(src, 'globalThis.__r');
     assert.strictEqual(d.val, 'TypeError');
+    assert.strictEqual(d.val, vm.runInNewContext(src, {}));
+    // A property read raises the realm's intrinsic error even if the global
+    // TypeError binding is replaced by a constructor from a different realm.
+    const foreign = run(src, 'globalThis.__r', { TypeError });
+    assert.strictEqual(foreign.val, vm.runInNewContext(src, { TypeError }));
+    assert.strictEqual(foreign.val, 'other');
   });
 
   await t('rest params', () => {

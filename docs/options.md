@@ -1,6 +1,6 @@
 # 配置字段索引
 
-[首页](../README.md) · [升级指南](configuration.md#迁移到-0120) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
+[首页](../README.md) · [升级指南](configuration.md#迁移到-0130) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
 
 运行 `node scripts/option-reference.js` 可以从字段表重新生成本页。每个字段只列一次。默认值来自基础模板，各档位的合并结果见 `plan --json`。
 
@@ -10,11 +10,11 @@
 | --- | ---: |
 | 项目设置 | 4 |
 | 仅作描述或界面显示 | 4 |
-| 构建工具 | 26 |
+| 构建工具 | 28 |
 | 浏览器 | 40 |
 | 浏览器与服务端 | 21 |
 | Node 服务端 | 25 |
-| 旧版保留项，当前忽略 | 66 |
+| 旧版保留项，当前忽略 | 64 |
 
 ## 项目设置
 
@@ -51,7 +51,9 @@
 | `vm.exclude` | 排除根候选函数 | `[]` |
 | `vm.nested.enabled` | 启用嵌套虚拟化 | `true` |
 | `vm.isa.opcodeRandomization` | 随机 opcode 映射 | `true` |
+| `vm.isa.enginePoolSize` | 同一解释器的可复用执行实例数 | `1` |
 | `vm.isa.handlerDecoys` | 诱饵 handler | `true` |
+| `vm.isa.superOps` | 运行时合并相邻指令 | `false` |
 | `vm.antiDebugTiming.enabled` | 反调试计时门 | `false` |
 | `ast.stringArray.enabled` | 字符串数组加密 | `true` |
 | `ast.stringArray.encoding` | 字符串编码 | `"xor-base64"` |
@@ -185,12 +187,10 @@
 | `shell.nestedVm.functions` | 嵌套 VM 函数列表 |
 | `shell.csp.mode` | CSP 模式 |
 | `vm.nested.threshold` | 嵌套阈值 |
-| `vm.isa.enginePoolSize` | 引擎池大小 |
 | `vm.isa.metamorphic` | 变形引擎 |
 | `vm.isa.handlerVariants` | handler 变体数 |
 | `vm.isa.threadedDispatch` | 线索化分发 |
 | `vm.isa.keyedDispatch` | IP 键控分发 |
-| `vm.isa.superOps` | 超算子 |
 | `vm.registers.indexXor` | 寄存器索引 XOR |
 | `vm.registers.valueXor` | 寄存器值 XOR |
 | `vm.bytecodeEncryption.enabled` | 启用字节码加密 |
