@@ -1,6 +1,6 @@
 # 配置字段索引
 
-[首页](../README.md) · [升级指南](configuration.md#迁移到-0110) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
+[首页](../README.md) · [升级指南](configuration.md#迁移到-0120) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
 
 运行 `node scripts/option-reference.js` 可以从字段表重新生成本页。每个字段只列一次。默认值来自基础模板，各档位的合并结果见 `plan --json`。
 
@@ -13,8 +13,8 @@
 | 构建工具 | 26 |
 | 浏览器 | 40 |
 | 浏览器与服务端 | 21 |
-| Node 服务端 | 17 |
-| 旧版保留项，当前忽略 | 74 |
+| Node 服务端 | 25 |
+| 旧版保留项，当前忽略 | 66 |
 
 ## 项目设置
 
@@ -142,10 +142,16 @@
 | --- | --- | --- |
 | `protocol.token.ttlSeconds` | Token 有效期(秒) | `600` |
 | `protocol.token.bind.fingerprint` | 绑定指纹 | `true` |
+| `protocol.token.bind.ua` | 绑定 User-Agent | `false` |
+| `protocol.token.bind.ipPrefix` | 绑定客户端网段（IPv4 /24、IPv6 /64） | `false` |
 | `protocol.token.cookie.name` | Cookie 名 | `"__sa_t"` |
 | `protocol.token.cookie.secure` | Secure | `true` |
 | `protocol.token.cookie.sameSite` | SameSite | `"Lax"` |
+| `protocol.attest.maxBytes` | 信号请求头上限（字节） | `2048` |
+| `protocol.pow.enabled` | 启用兼容模式挑战 | `true` |
 | `protocol.pow.baseDifficulty` | 基础难度 | `18` |
+| `protocol.pow.maxDifficulty` | 挑战难度上限 | `24` |
+| `protocol.challenge.status` | 挑战响应状态码 | `428` |
 | `protocol.risk.medium` | 中风险阈值 | `60` |
 | `protocol.risk.high` | 高风险阈值 | `80` |
 | `protocol.risk.critical` | 极高风险阈值 | `95` |
@@ -153,8 +159,10 @@
 | `protocol.response.medium` | 中风险响应 | `"challenge"` |
 | `protocol.response.high` | 高风险响应 | `"decoy"` |
 | `protocol.response.critical` | 极高风险响应 | `"deny"` |
+| `server.rateLimit.enabled` | 启用请求限流 | `true` |
 | `server.rateLimit.perTokenPerMinute` | 每 token 每分钟 | `120` |
 | `server.rateLimit.perIpPerMinute` | 每 IP 每分钟 | `60` |
+| `server.edgeFingerprint.enabled` | 绑定宿主提供的边缘标记 | `false` |
 | `defense.virtualDebug.antiLLM.requireRuntimeProof` | 要求服务端一次性票据 | `true` |
 | `defense.virtualDebug.antiLLM.maxAttestAgeMs` | 信号有效时间（毫秒） | `90000` |
 
@@ -204,24 +212,16 @@
 | `detectors.items.debuggerTiming.tier` | 断点计时 · 误报等级 |
 | `detectors.items.stackCheck.tier` | 调用栈校验 · 误报等级 |
 | `protocol.token.refresh` | 续签方式 |
-| `protocol.token.bind.ua` | 绑定 UA |
-| `protocol.token.bind.ipPrefix` | 绑定 IP 前缀 |
 | `protocol.token.algorithm` | 签名算法 |
 | `protocol.token.cookie.httpOnly` | HttpOnly |
-| `protocol.attest.maxBytes` | Attest 最大字节 |
 | `protocol.attest.singleFlight` | 单飞 |
-| `protocol.pow.enabled` | 启用 PoW |
 | `protocol.pow.algorithm` | PoW 算法 |
 | `protocol.pow.adaptive` | 自适应难度 |
-| `protocol.pow.maxDifficulty` | 最大难度 |
 | `protocol.pow.nonceHmac` | 服务端 HMAC nonce |
-| `protocol.challenge.status` | 挑战状态码 |
 | `protocol.serverScore.recompute` | 服务端重算分 |
 | `protocol.serverScore.trustClientScore` | 信任客户端分数 |
 | `protocol.risk.low` | 低风险阈值 |
 | `server.verify.stateless` | 无状态验签 |
-| `server.rateLimit.enabled` | 启用限流 |
-| `server.edgeFingerprint.enabled` | 边缘指纹 |
 | `server.decoy.enabled` | 诱饵响应 |
 | `runtime.requestBudget` | 请求预算 |
 | `runtime.beacon.enabled` | 卸载上报 |

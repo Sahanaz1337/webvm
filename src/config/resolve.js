@@ -87,6 +87,10 @@ function resolveProjectConfig(userCfg = {}, opts = {}) {
     }
   }
   assertConfig(base);
+  if (base.protocol.pow.baseDifficulty > base.protocol.pow.maxDifficulty) {
+    const message = 'protocol.pow.baseDifficulty must not exceed protocol.pow.maxDifficulty';
+    throw Object.assign(new RangeError(message), { errors: [message] });
+  }
   return { resolved: base, diagnostics };
 }
 
@@ -128,7 +132,17 @@ function inactiveOptions(cfg) {
     inactive['protocol.fingerprintHeader.name'] = 'protocol.fingerprintHeader.enabled';
     inactive['protocol.token.bind.fingerprint'] = 'protocol.fingerprintHeader.enabled';
   }
-  if (strict) inactive['protocol.pow.baseDifficulty'] = 'defense.virtualDebug.antiLLM.requireRuntimeProof';
+  if (strict) inactive['protocol.pow.enabled'] = 'defense.virtualDebug.antiLLM.requireRuntimeProof';
+  if (strict || !cfg.protocol.pow.enabled) {
+    const gate = strict ? 'defense.virtualDebug.antiLLM.requireRuntimeProof' : 'protocol.pow.enabled';
+    for (const name of ['protocol.pow.baseDifficulty', 'protocol.pow.maxDifficulty', 'protocol.challenge.status']) {
+      inactive[name] = gate;
+    }
+  }
+  if (!cfg.server.rateLimit.enabled) {
+    inactive['server.rateLimit.perTokenPerMinute'] = 'server.rateLimit.enabled';
+    inactive['server.rateLimit.perIpPerMinute'] = 'server.rateLimit.enabled';
+  }
   return inactive;
 }
 

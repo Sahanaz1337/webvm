@@ -1,14 +1,16 @@
-# WebVM · 0.11.0
+# WebVM · 0.12.0
 
-WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.11.0 增加配置迁移、逐函数转换报告和发布前的回退检查。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.12.0 修复了自增、赋值和空返回的执行结果，并让 Node 参考服务端读取 8 个旧配置项。[逐项实测](docs/verification.md)列出了旧版 `max` 的 8 项预设变化和当前实现状态。
 
 [配置与集成](docs/configuration.md) · [字段索引](docs/options.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
 
-## 从 0.10 升级
+## 从 0.10 或 0.11 升级
 
-先运行 `node bin/sah-pack.js validate --json`。74 个旧字段已从默认模板和五档预设移除。面板可以批量整理旧配置并预览差异。非空 `buildSecret` 会被拒绝。[Node 服务端示例](docs/attestation.md)的严格模式需要宿主服务签发单次票据，旧客户端只提交 `r` 时会收到拒绝响应。
+先运行 `node bin/sah-pack.js validate --json` 和 `node bin/sah-pack.js plan --json`。面板可以预览迁移差异，并保留已恢复的服务端字段。
 
-`max` 选择全部符合筛选规则的根候选函数。实际转换情况由源码决定。`build --json` 中的 `coverage` 列出嵌套、单层、原生回退和策略跳过。直接 `eval` 与 `with` 涉及动态作用域，整份脚本按原字节保留。调用处展开参数仍走原生执行路径。详见[迁移与兼容性](docs/configuration.md#迁移到-0110)。
+使用 [Node 服务端示例](docs/attestation.md)时，`strong` 与 `max` 现在要求宿主提供可信的 `clientIp`，`max` 还要求稳定的 `edgeFingerprint`。签票、首次请求和后续会话都需要这些值。严格模式需要服务端单次票据。静态打包无需这些请求参数。
+
+`max` 选择全部符合筛选规则的根候选函数。实际转换情况由源码决定。`build --json` 中的 `coverage` 列出嵌套、单层、原生回退和策略跳过。直接 `eval` 与 `with` 涉及动态作用域，整份脚本按原字节保留。调用处展开参数仍走原生执行路径。详见[迁移与兼容性](docs/configuration.md#迁移到-0120)。
 
 ## 从仓库运行
 
@@ -93,7 +95,7 @@ WebVM 在同级临时目录准备产物。已有输出目录中的无关文件�
 从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.11.0.tgz
+npm install --save-dev /path/to/webvm-0.12.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```
@@ -102,13 +104,13 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 112 个现行字段、74 个旧字段的迁移信息、五档预设与三套翻译 |
+| [配置目录](root/sahanaz1337/) | 120 个现行字段、66 个旧字段的迁移信息、五档预设与三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |
 | [Node 服务端示例](src/server/attest.js) | 配套协议参考实现 |
 
-在源码仓库运行 `npm test` 执行 Node 测试，`npm run test:tooling` 只运行构建工具和面板相关测试。Rust 示例可在 `examples/rust-axum/` 执行 `cargo test --locked`。
+在源码仓库运行 `npm test` 执行 Node 测试，`npm run test:tooling` 运行构建工具、面板、语言兼容性和 Node 服务端测试。Rust 示例可在 `examples/rust-axum/` 执行 `cargo test --locked`。
 
 [真实构建测试](https://github.com/Sahanaz1337/webvm/tree/main/integration)使用单独的依赖目录，覆盖 TypeScript、Vite 与 Webpack 对 React 和 Vue 站点的处理。基准脚本用新 CLI 进程构建同一份静态样本，逐项检查输出字节与清单。
 

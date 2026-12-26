@@ -1,0 +1,67 @@
+# WebVM 0.12.0 实测记录
+
+[首页](../README.md) · [配置迁移](configuration.md#迁移到-0120) · [服务端接入](attestation.md) · [字段索引](options.md)
+
+## 旧版 max 的 8 项预设
+
+对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。下表中的请求测试使用 Node 参考服务端。
+
+| 字段 | 0.10.0 值 | 0.12.0 实测或状态 |
+| --- | --- | --- |
+| `protocol.token.bind.ipPrefix` | `true` | 同网段通过，跨网段拒绝。缺少地址时拒绝签票。覆盖 IPv4、IPv6 和 IPv4 映射地址 |
+| `server.edgeFingerprint.enabled` | `true` | 宿主标记缺失时拒绝签票，标记变更时拒绝首次请求和后续 Cookie 请求 |
+| `protocol.pow.maxDifficulty` | `28` | 通过上限校验，越界则配置解析失败。严格模式下不发挑战，兼容模式才使用挑战难度 |
+| `vm.isa.enginePoolSize` | `8` | 旧键，未实现引擎池 |
+| `vm.isa.handlerVariants` | `8` | 旧键，未实现多种处理器版本 |
+| `vm.isa.superOps` | `true` | 旧键，未实现超级指令 |
+| `defense.response` | `decoy` | 旧键，未实现全局响应设置 |
+| `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 旧键，未实现此模式 |
+
+`vm.isa.metamorphic`、`vm.isa.threadedDispatch`、`vm.isa.keyedDispatch`、`vm.registers.indexXor`、`vm.registers.valueXor`、`shell.chunkEncryption.*` 和 `shell.nestedVm.*` 也仍是旧字段。实际嵌套选项为 `vm.nested.enabled`。所有旧键都保留在字段表内，普通校验报告 `ignored`，严格校验失败。
+
+## 另外接入的 5 项通用设置
+
+| 字段 | 测试方式 | 预期结果 |
+| --- | --- | --- |
+| `protocol.token.bind.ua` | 打开后缺少 User-Agent 或中途改变它 | 拒绝签票或拒绝会话请求 |
+| `protocol.attest.maxBytes` | 原始头等于上限、超过一字节、含多字节字符 | 等于上限可通过，超限的新会话请求返回 431 |
+| `protocol.pow.enabled` | 在兼容模式下切换开关 | 开启允许发起挑战，关闭拒绝高风险请求 |
+| `protocol.challenge.status` | 兼容模式下设置为 429，再尝试 200 | 429 生效，200 被配置校验拒绝 |
+| `server.rateLimit.enabled` | 每分钟限额设为 1，检查地址、会话、60 秒边界和关闭状态 | 同一计数器超限返回 429，到时重置，关闭后不计数 |
+
+[服务端设置测试](https://github.com/Sahanaz1337/webvm/blob/main/test/server-options.js)覆盖只传档位、传入解析后的配置和显式覆盖。[上下文测试](https://github.com/Sahanaz1337/webvm/blob/main/test/request-context.js)枚举 3 个绑定开关的全部 8 种组合。[面板测试](https://github.com/Sahanaz1337/webvm/blob/main/test/panel-ui.js)检查迁移、撤销、保存和关联设置的状态。
+
+## JavaScript 行为对照
+
+同一份[测试样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-compat.js)包含 16 份文件、17 个函数和 38 组输入。对照版本为 `25d89cf`。每组先在独立环境执行原始脚本，再加载打包产物并执行同一输入，逐项比较返回值或异常类型。
+
+| 场景 | 0.11.0 | 0.12.0 与原生结果 |
+| --- | --- | --- |
+| `n = 4`，返回 `n++` | `undefined` | `4` |
+| `n = 4`，返回 `++n` | `undefined` | `5` |
+| `n = 4`，返回 `n += 4` | `undefined` | `8` |
+| 未走入返回分支，执行到函数末尾 | `0` | `undefined` |
+| 执行 `return;` | `0` | `undefined` |
+
+结果一致的输入由 33/38 增至 38/38。两版均为 9 个嵌套、5 个单层、3 个原生回退、0 个策略跳过。嵌套比例均为 9/17（52.9%），仅代表这份样本。测试还逐文件核对转换状态，防止原生回退掩盖错误。
+
+[浏览器用例](https://github.com/Sahanaz1337/webvm/blob/main/integration/browser/language.spec.mjs)另选 8 个已支持的函数和 18 组输入，分别在两个页面执行原始文件和产物，检查缺参、字符串、正负零、`NaN` 及返回结果。这组定向回归用例单独统计。
+
+## 复现
+
+在源码仓库根目录运行以下命令。`npm test` 包含语言和服务端测试，单独执行 `node --test` 可快速复核本次改动。
+
+```sh
+npm ci
+node --test test/language-compat.js test/server-options.js test/request-context.js test/panel-ui.js
+npm test
+npm --prefix integration ci --ignore-scripts
+npm run test:integration
+npm --prefix integration exec -- playwright install chromium firefox webkit
+npm --prefix integration run test:browser
+```
+
+## 开源项目参考
+
+- [QuickJS 的 Test262 运行器](https://bellard.org/quickjs/quickjs.html)与 [TC39 Test262](https://github.com/tc39/test262)提供了按用例跟踪差异和检查可观察行为的思路。这里使用仓库自编样本，保留单项断言与汇总计数。上述结果只统计本仓库用例。
+- [Express 代理配置](https://expressjs.com/en/guide/behind-proxies.html)和 [express-rate-limit 的 IP 标识](https://express-rate-limit.mintlify.app/reference/helpers)用于核对代理信任和地址规范化设计。WebVM 由宿主提供地址，分别处理完整地址的限流与网段绑定。

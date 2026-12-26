@@ -47,7 +47,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 112 个现行字段和 74 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 120 个现行字段和 66 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -140,6 +140,13 @@ module.exports = {
 - 构建工具可能每次生成新的哈希文件名。普通模式保留发布目录内的旧文件并发出警告，清单仅覆盖本次产物。严格模式下，请为每个版本使用新发布目录。
 
 配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`failOnFallback`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
+
+## 迁移到 0.12.0
+
+1. 用 `validate --json` 检查原文件。8 个服务端字段恢复解析，面板迁移时会保留这些字段及其覆盖值。旧项目在 0.11 已经保存清理结果时，只能从原配置或版本历史找回自定义值。默认值和档位值可以直接用 `plan --json` 查看。
+2. 查看[服务端接入](attestation.md)。`strong` 和 `max` 默认绑定 IP 网段，`max` 还绑定宿主提供的边缘标记。0.10 完整模板的 `protocol.token.bind.ua` 为 `true`，沿用该文件会启用 User-Agent 绑定。新模板默认为 `false`。需要固定与模板相同的值时，将点路径写入 `overrides`。
+3. 在所有档位中，合并后的 `protocol.pow.baseDifficulty` 必须小于或等于 `protocol.pow.maxDifficulty`。严格模式下，挑战相关设置在 `inactive` 内列出。启用挑战的兼容模式升级时，需要重新申请尚未完成的挑战。
+4. 使用 `build --json` 查看逐函数结果，再用相同输入比较原脚本和输出脚本的返回值与异常。可参照[实测与复现](verification.md)。从 0.10 直接升级的项目还应核对下节中的字段改名和单次票据要求。
 
 ## 迁移到 0.11.0
 

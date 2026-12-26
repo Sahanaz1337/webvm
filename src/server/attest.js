@@ -5,6 +5,14 @@
  * trusted server component must authorize each new session with a one-use ticket.
  */
 const crypto = require('crypto');
+const { createRequestContext, normalizeIp } = require('./request-context');
+
+function bounded(name, value, min, max) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError('Invalid ' + name + ', expected an integer in ' + min + '..' + max);
+  }
+  return value;
+}
 
 const DEFAULT_WEIGHTS = {
   webdriver: 30, headlessUA: 30, plugins: 10, isTrusted: 15, envConsistency: 20,
@@ -70,28 +78,33 @@ function decodeAttest(header) {
   return obj ? obj.b : null;
 }
 
-// PoW: nonce = ts.rand.mac; mac = HMAC_SHA256(hmacKey, ts.rand).slice(0,32).
+// The server authenticates its configured difficulty and optional host binding.
 // solution valid when sha256(nonce + ':' + solution) has >= difficulty leading zero bits.
-function makeNonce(hmacKey, difficulty) {
+function challengeMac(hmacKey, body, difficulty, context) {
+  const data = JSON.stringify([body, difficulty, context ?? null]);
+  return crypto.createHmac('sha256', hmacKey).update(data).digest().subarray(0, 16);
+}
+
+function makeNonce(hmacKey, difficulty, context) {
   const body = Date.now() + '.' + crypto.randomBytes(8).toString('hex');
-  const mac = crypto.createHmac('sha256', hmacKey).update(body).digest('hex').slice(0, 32);
+  const mac = challengeMac(hmacKey, body, difficulty, context).toString('hex');
   return body + '.' + mac + '.' + difficulty;
 }
 
-function verifyPow(hmacKey, nonce, solution, difficulty) {
+function verifyPow(hmacKey, nonce, solution, difficulty, context) {
   if (!nonce || !solution) return false;
   const parts = String(nonce).split('.');
   if (parts.length !== 4) return false;
-  const [ts, rnd, mac] = parts;
-  const expect = crypto.createHmac('sha256', hmacKey).update(ts + '.' + rnd).digest('hex').slice(0, 32);
-  if (expect !== mac) return false;
+  const [ts, rnd, mac, declared] = parts;
+  if (!Number.isSafeInteger(difficulty) || difficulty < 1 || difficulty > 32 ||
+      declared !== String(difficulty) || !/^[a-f0-9]{32}$/.test(mac)) return false;
+  const expect = challengeMac(hmacKey, ts + '.' + rnd, difficulty, context);
+  if (!crypto.timingSafeEqual(expect, Buffer.from(mac, 'hex'))) return false;
   const age = Date.now() - Number(ts);
   if (!(age >= -5000 && age < 120000)) return false;
   const hash = crypto.createHash('sha256').update(nonce + ':' + solution).digest();
   return countLeadingZeroBits(hash) >= difficulty;
 }
-
-function issueChallenge(hmacKey, difficulty) { return makeNonce(hmacKey, difficulty); }
 
 function leadingZeros(input) { return countLeadingZeroBits(Buffer.isBuffer(input) ? input : crypto.createHash('sha256').update(input).digest()); }
 
@@ -125,26 +138,28 @@ function hasScope(scope) {
   return typeof scope === 'string' && scope.trim().length > 0;
 }
 
-function requestBinding({ method, path, scope }) {
-  if (!hasScope(scope) || typeof method !== 'string' || !method.trim() ||
+function requestBinding(request, getContext) {
+  const { method, path, scope } = request;
+  const context = getContext(request);
+  if (context === null || !hasScope(scope) || typeof method !== 'string' || !method.trim() ||
       typeof path !== 'string' || !path.startsWith('/')) return null;
-  return digest(JSON.stringify([method.toUpperCase(), path, scope]));
+  return digest(JSON.stringify([method.toUpperCase(), path, scope, context]));
 }
 
 // Synchronous check-and-delete is local to one guard. A cluster needs sticky
 // routing or a shared atomic store. Restarting a guard forgets pending tickets.
-function runtimeTickets(maxAge, limit) {
+function runtimeTickets(maxAge, limit, maxBytes, getContext) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid runtimeTicketLimit');
   const pending = new Map();
 
   // Trusted server API only. Call after independent application authentication.
   // scope must come from the server session. Never expose an open ticket issuer.
   function issue(request) {
-    const binding = requestBinding(request);
+    const binding = requestBinding(request, getContext);
     const { attestHeader } = request;
-    if (!binding || typeof attestHeader !== 'string' ||
+    if (!binding || typeof attestHeader !== 'string' || Buffer.byteLength(attestHeader) > maxBytes ||
         !validSignal(decodeAttestFull(attestHeader), maxAge)) {
-      throw new TypeError('Expected method, path, authenticated scope and fresh attestHeader');
+      throw new TypeError('Expected method, path, authenticated scope, configured context and a fresh attestHeader within the byte limit');
     }
     const now = Date.now();
     if (pending.size >= limit) {
@@ -162,7 +177,7 @@ function runtimeTickets(maxAge, limit) {
     const item = pending.get(key);
     if (!item) return false;
     pending.delete(key);
-    return Date.now() < item.expires && item.binding === requestBinding(request) &&
+    return Date.now() < item.expires && item.binding === requestBinding(request, getContext) &&
       item.signal === signal;
   }
 
@@ -178,7 +193,14 @@ function createGuard(opts = {}) {
   const ttl = opts.ttlSeconds || 600;
   const riskThresholds = opts.risk || { low: 30, medium: 60, high: 80, critical: 95 };
   const responsePolicy = opts.response || { low: 'allow', medium: 'challenge', high: 'decoy', critical: 'deny' };
-  const powDifficulty = opts.powDifficulty || 12;
+  const maxPowDifficulty = bounded('maxPowDifficulty', opts.maxPowDifficulty ?? 24, 1, 32);
+  const powDifficulty = bounded('powDifficulty', opts.powDifficulty ?? 12, 1, maxPowDifficulty);
+  const powEnabled = opts.powEnabled !== false;
+  const challengeStatus = bounded('challengeStatus', opts.challengeStatus ?? 428, 400, 499);
+  const attestMaxBytes = bounded('attestMaxBytes', opts.attestMaxBytes ?? 2048, 1, 1048576);
+  const getContext = createRequestContext(opts);
+  const ipLimit = bounded('ipLimit', opts.ipLimit ?? 240, 1, 2147483647);
+  const tokenLimit = bounded('tokenLimit', opts.tokenLimit ?? 120, 1, 2147483647);
   const cookieName = opts.cookieName || '__sa_t';
   const cookieSuffix = `; Path=/; HttpOnly; SameSite=${opts.sameSite || 'Lax'}${opts.secure === false ? '' : '; Secure'}; Max-Age=${ttl}`;
   const headerName = opts.headerName || 'X-SA-Attest';
@@ -188,15 +210,23 @@ function createGuard(opts = {}) {
   if (requireRuntimeSignal && (!Number.isSafeInteger(maxAttestAgeMs) || maxAttestAgeMs < 1)) {
     throw new RangeError('Invalid maxAttestAgeMs');
   }
-  const tickets = requireRuntimeProof && runtimeTickets(maxAttestAgeMs, opts.runtimeTicketLimit ?? 4096);
+  const tickets = requireRuntimeProof &&
+    runtimeTickets(maxAttestAgeMs, opts.runtimeTicketLimit ?? 4096, attestMaxBytes, getContext);
   const bindFingerprint = !!opts.bindFingerprint;
   const fingerprintHeader = opts.fingerprintHeader || 'X-SA-Fp';
   const buckets = new Map();
 
-  function checkRate(key, limitPerMin = 120) {
+  function checkRate(key, limitPerMin) {
+    if (opts.rateLimitEnabled === false) return true;
     const now = Date.now();
+    // Fixed windows, kept in insertion order. Discard expired keys even when
+    // that particular client does not return. No background timers.
+    for (const [id, bucket] of buckets) {
+      if (now - bucket.start < 60000) break;
+      buckets.delete(id);
+    }
     let b = buckets.get(key);
-    if (!b || now - b.start > 60000) { b = { start: now, count: 0 }; buckets.set(key, b); }
+    if (!b) { b = { start: now, count: 0 }; buckets.set(key, b); }
     b.count++;
     return b.count <= limitPerMin;
   }
@@ -204,33 +234,43 @@ function createGuard(opts = {}) {
   function issueTokenForClaims(claims) { return signToken(privateKey, claims, ttl); }
 
   /**
-   * Input: { method, path, headers, body, scope }. In strict mode the host
+   * Input: { method, path, headers, scope, clientIp, edgeFingerprint }.
+   * The host resolves clientIp and edgeFingerprint and, in strict mode,
    * derives scope from its own authenticated session on every request.
    * Returns { status, headers, body, decision }.
    */
   function handle(req) {
     const headers = req.headers || {};
-    const ip = headers['x-forwarded-for'] || headers['x-real-ip'] || 'unknown';
+    // The host resolves trusted proxies. Do not derive network identity from raw headers.
+    const ip = normalizeIp(req.clientIp) ?? 'unknown';
     const cookies = parseCookies(headers.cookie || '');
     const token = cookies[cookieName];
 
-    if (!checkRate('ip:' + ip, opts.ipLimit || 240)) {
+    if (!checkRate('ip:' + ip, ipLimit)) {
       return { status: 429, headers: {}, body: { error: 'rate_limited' }, decision: 'deny' };
+    }
+
+    const context = getContext(req);
+    if (context === null) {
+      return { status: 403, headers: {}, body: { error: 'request_context_required' }, decision: 'deny' };
     }
 
     let claims = null;
     if (token) {
       try {
         claims = verifyToken(publicKey, token);
-        if (!checkRate('tok:' + claims.sid, opts.tokenLimit || 120)) {
-          return { status: 429, headers: {}, body: { error: 'rate_limited' }, decision: 'deny' };
-        }
       } catch (e) { claims = null; }
     }
 
     if (claims) {
       if (requireRuntimeProof && (!hasScope(req.scope) || claims.runtimeScope !== digest(req.scope))) {
         return { status: 403, headers: {}, body: { error: 'runtime_scope_required' }, decision: 'deny' };
+      }
+      if (claims.context !== context) {
+        return { status: 403, headers: {}, body: { error: 'request_context_mismatch' }, decision: 'deny' };
+      }
+      if (!checkRate('tok:' + claims.sid, tokenLimit)) {
+        return { status: 429, headers: {}, body: { error: 'rate_limited' }, decision: 'deny' };
       }
       const policy = responsePolicy[riskLevel(claims.risk, riskThresholds)] || 'allow';
       if (policy === 'decoy') return { status: 200, headers: {}, body: { decoy: true, data: opts.decoyData || null }, decision: 'decoy', claims };
@@ -240,6 +280,12 @@ function createGuard(opts = {}) {
 
     // No valid token: attest header present?
     const attestHeader = headers[headerName] || headers[headerName.toLowerCase()];
+    if (attestHeader !== undefined && typeof attestHeader !== 'string') {
+      return { status: 400, headers: {}, body: { error: 'invalid_attestation' }, decision: 'deny' };
+    }
+    if (attestHeader !== undefined && Buffer.byteLength(attestHeader) > attestMaxBytes) {
+      return { status: 431, headers: {}, body: { error: 'attestation_too_large' }, decision: 'deny' };
+    }
     const rawAttest = decodeAttestFull(attestHeader);
     if (rawAttest) {
       const attest = rawAttest.b;
@@ -263,12 +309,12 @@ function createGuard(opts = {}) {
       if (rawAttest.d) score = Math.max(score, riskThresholds.high); // client VM self-defense tripped
       const level = riskLevel(score, riskThresholds);
       if (level === 'high' || level === 'critical') {
-        if (requireRuntimeProof) {
+        if (requireRuntimeProof || !powEnabled) {
           return { status: 403, headers: {}, body: { error: 'forbidden' }, decision: 'deny' };
         }
-        const ch = issueChallenge(hmacKey, powDifficulty);
+        const ch = makeNonce(hmacKey, powDifficulty, context);
         return {
-          status: 428,
+          status: challengeStatus,
           headers: { 'x-sa-challenge': ch },
           body: { challenge: ch, difficulty: powDifficulty },
           decision: 'challenge',
@@ -276,7 +322,7 @@ function createGuard(opts = {}) {
         };
       }
       const tok = issueTokenForClaims({
-        sid: crypto.randomBytes(6).toString('hex'), risk: score,
+        sid: crypto.randomBytes(6).toString('hex'), risk: score, context,
         fph: bindFingerprint ? rawAttest.fph : undefined,
         runtimeScope: requireRuntimeProof ? digest(req.scope) : undefined
       });
@@ -298,10 +344,8 @@ function createGuard(opts = {}) {
     const chHeader = headers['x-sa-challenge'] || headers['X-SA-Challenge'];
     const powSol = headers['x-sa-pow'] || headers['X-SA-PoW'];
     if (chHeader && powSol) {
-      const parts = String(chHeader).split('.');
-      const diff = Number(parts[3] || powDifficulty);
-      if (verifyPow(hmacKey, chHeader, String(powSol), diff)) {
-        const tok = issueTokenForClaims({ sid: crypto.randomBytes(6).toString('hex'), risk: 0, pow: true });
+      if (powEnabled && verifyPow(hmacKey, chHeader, String(powSol), powDifficulty, context)) {
+        const tok = issueTokenForClaims({ sid: crypto.randomBytes(6).toString('hex'), risk: 0, pow: true, context });
         return { status: 200, headers: { 'set-cookie': `${cookieName}=${tok}${cookieSuffix}` }, body: { ok: true, powVerified: true }, decision: 'pow-ok', token: tok };
       }
       return { status: 403, headers: {}, body: { error: 'bad_pow' }, decision: 'deny' };
@@ -327,6 +371,11 @@ function parseCookies(str) {
 
 
 function createGuardFromConfig(cfg = {}, opts = {}) {
+  // A project file and the CLI must apply the same preset and override rules.
+  // Keep accepting low-level partial server settings without a project profile.
+  if (Object.hasOwn(cfg, 'strength') || Object.hasOwn(cfg, 'overrides')) {
+    cfg = require('../config/resolve').resolveConfigObject(cfg);
+  }
   const items = (cfg.detectors && cfg.detectors.items) || {};
   const weights = {};
   for (const [k, v] of Object.entries(items)) if (typeof v.weight === 'number') weights[k] = v.weight;
@@ -342,15 +391,23 @@ function createGuardFromConfig(cfg = {}, opts = {}) {
     sameSite: t.cookie ? t.cookie.sameSite : 'Lax',
     secure: t.cookie ? t.cookie.secure : true,
     headerName: (p.attest && p.attest.header) || 'X-SA-Attest',
-    powDifficulty: (p.pow && p.pow.baseDifficulty) || 12,
+    powDifficulty: p.pow?.baseDifficulty ?? 12,
+    maxPowDifficulty: p.pow?.maxDifficulty ?? 24,
+    powEnabled: p.pow?.enabled !== false,
+    challengeStatus: p.challenge?.status ?? 428,
+    attestMaxBytes: p.attest?.maxBytes ?? 2048,
+    bindUserAgent: t.bind?.ua === true,
+    bindIpPrefix: t.bind?.ipPrefix === true,
+    bindEdgeFingerprint: cfg.server?.edgeFingerprint?.enabled === true,
+    rateLimitEnabled: rl.enabled !== false,
     risk: p.risk || undefined,
     response: p.response || undefined,
     requireRuntimeProof: cfg.defense?.enabled !== false && aa.enabled !== false && aa.requireRuntimeProof !== false,
     maxAttestAgeMs: aa.maxAttestAgeMs ?? 90000,
     bindFingerprint: !!(t.bind && t.bind.fingerprint) && !!fpEnabled,
     fingerprintHeader: (p.fingerprintHeader && p.fingerprintHeader.name) || 'X-SA-Fp',
-    tokenLimit: rl.perTokenPerMinute || 120,
-    ipLimit: rl.perIpPerMinute || 240
+    tokenLimit: rl.perTokenPerMinute ?? 120,
+    ipLimit: rl.perIpPerMinute ?? 240
   }, opts));
 }
 

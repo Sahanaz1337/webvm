@@ -49,7 +49,7 @@ function shufflePerm(n, decoys) {
 // ---------------- inner mini VM for nestedVM (VM-in-VM) ----------------
 
 const MINI_SRC = `function sahMiniVM(code, K, args) {
-  var slots = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+  var slots = [];
   var stack = [];
   var n = args.length;
   var i = 0;
@@ -131,9 +131,14 @@ class MiniEmitter {
           this.e(3, this.slots.get(d.id.name));
         }
         break;
-      case 'ExpressionStatement': this.expr(s.expression); break;
+      // An expression produces one value. A statement discards it, including
+      // in a loop, so an empty return cannot observe a previous expression.
+      case 'ExpressionStatement': this.discard(s.expression); break;
       case 'BlockStatement': for (const x of s.body) this.stmt(x); break;
-      case 'ReturnStatement': this.expr(s.argument || t.numericLiteral(0)); this.e(30); break;
+      case 'ReturnStatement':
+        if (s.argument) this.expr(s.argument);
+        this.e(30);
+        break;
       case 'IfStatement': {
         this.expr(s.test);
         const jf = this.jump(21);
@@ -162,7 +167,7 @@ class MiniEmitter {
         let jf = -1;
         if (s.test) { this.expr(s.test); jf = this.jump(21); }
         this.stmt(s.body);
-        if (s.update) this.expr(s.update);
+        if (s.update) this.discard(s.update);
         this.e(20, cond);
         const end = this.at();
         if (jf !== -1) this.patch(jf, end);
@@ -170,6 +175,11 @@ class MiniEmitter {
       }
       default: fail('mini stmt ' + s.type);
     }
+  }
+  discard(expression) {
+    this.expr(expression);
+    // The first slot beyond declared bindings is never read by source code.
+    this.e(3, this.slotCount);
   }
   expr(e) {
     switch (e.type) {
@@ -191,7 +201,12 @@ class MiniEmitter {
       case 'UpdateExpression': {
         if (e.argument.type !== 'Identifier' || !this.slots.has(e.argument.name)) fail('mini update');
         const sl = this.slots.get(e.argument.name);
+        // Convert once before the update (including numeric strings) and
+        // preserve the appropriate value for postfix versus prefix expressions.
+        this.e(2, sl); this.e(18); this.e(18); this.e(3, sl);
+        if (!e.prefix) this.e(2, sl);
         this.e(2, sl); this.e(1, this.k(1)); this.e(e.operator === '++' ? 4 : 5); this.e(3, sl);
+        if (e.prefix) this.e(2, sl);
         break;
       }
       case 'AssignmentExpression': {
@@ -204,6 +219,7 @@ class MiniEmitter {
           this.e(2, sl); this.expr(e.right); this.e(b);
         }
         this.e(3, sl);
+        this.e(2, sl);
         break;
       }
       default: fail('mini expr ' + e.type);
@@ -212,7 +228,7 @@ class MiniEmitter {
   run() {
     if (this.node.body.type !== 'BlockStatement') { this.expr(this.node.body); this.e(30); return this; }
     for (const s of this.node.body.body) this.stmt(s);
-    this.e(1, this.k(0)); this.e(30);
+    this.e(30);
     return this;
   }
 }

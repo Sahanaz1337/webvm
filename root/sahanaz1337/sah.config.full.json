@@ -137,7 +137,9 @@
     "token": {
       "ttlSeconds": 600,
       "bind": {
-        "fingerprint": true
+        "fingerprint": true,
+        "ua": false,
+        "ipPrefix": false
       },
       "cookie": {
         "name": "__sa_t",
@@ -146,14 +148,17 @@
       }
     },
     "attest": {
-      "header": "X-SA-Attest"
+      "header": "X-SA-Attest",
+      "maxBytes": 2048
     },
     "fingerprintHeader": {
       "enabled": true,
       "name": "X-SA-Fp"
     },
     "pow": {
-      "baseDifficulty": 18
+      "baseDifficulty": 18,
+      "enabled": true,
+      "maxDifficulty": 24
     },
     "risk": {
       "medium": 60,
@@ -165,12 +170,19 @@
       "medium": "challenge",
       "high": "decoy",
       "critical": "deny"
+    },
+    "challenge": {
+      "status": 428
     }
   },
   "server": {
     "rateLimit": {
       "perTokenPerMinute": 120,
-      "perIpPerMinute": 60
+      "perIpPerMinute": 60,
+      "enabled": true
+    },
+    "edgeFingerprint": {
+      "enabled": false
     }
   },
   "overrides": {},

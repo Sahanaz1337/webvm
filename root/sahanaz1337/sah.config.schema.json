@@ -700,12 +700,14 @@
     {
       "path": "protocol.token.bind.ua",
       "type": "boolean",
-      "scope": "legacy"
+      "scope": "server",
+      "default": false
     },
     {
       "path": "protocol.token.bind.ipPrefix",
       "type": "boolean",
-      "scope": "legacy"
+      "scope": "server",
+      "default": false
     },
     {
       "path": "protocol.token.algorithm",
@@ -751,8 +753,11 @@
     },
     {
       "path": "protocol.attest.maxBytes",
-      "type": "number",
-      "scope": "legacy"
+      "type": "integer",
+      "scope": "server",
+      "default": 2048,
+      "min": 1,
+      "max": 1048576
     },
     {
       "path": "protocol.attest.singleFlight",
@@ -774,7 +779,8 @@
     {
       "path": "protocol.pow.enabled",
       "type": "boolean",
-      "scope": "legacy"
+      "scope": "server",
+      "default": true
     },
     {
       "path": "protocol.pow.algorithm",
@@ -791,14 +797,19 @@
     },
     {
       "path": "protocol.pow.baseDifficulty",
-      "type": "number",
+      "type": "integer",
       "default": 18,
-      "scope": "server"
+      "scope": "server",
+      "min": 1,
+      "max": 32
     },
     {
       "path": "protocol.pow.maxDifficulty",
-      "type": "number",
-      "scope": "legacy"
+      "type": "integer",
+      "scope": "server",
+      "default": 24,
+      "min": 1,
+      "max": 32
     },
     {
       "path": "protocol.pow.nonceHmac",
@@ -807,8 +818,11 @@
     },
     {
       "path": "protocol.challenge.status",
-      "type": "number",
-      "scope": "legacy"
+      "type": "integer",
+      "scope": "server",
+      "default": 428,
+      "min": 400,
+      "max": 499
     },
     {
       "path": "protocol.serverScore.recompute",
@@ -899,24 +913,30 @@
     {
       "path": "server.rateLimit.enabled",
       "type": "boolean",
-      "scope": "legacy"
+      "scope": "server",
+      "default": true
     },
     {
       "path": "server.rateLimit.perTokenPerMinute",
-      "type": "number",
+      "type": "integer",
       "default": 120,
-      "scope": "server"
+      "scope": "server",
+      "min": 1,
+      "max": 2147483647
     },
     {
       "path": "server.rateLimit.perIpPerMinute",
-      "type": "number",
+      "type": "integer",
       "default": 60,
-      "scope": "server"
+      "scope": "server",
+      "min": 1,
+      "max": 2147483647
     },
     {
       "path": "server.edgeFingerprint.enabled",
       "type": "boolean",
-      "scope": "legacy"
+      "scope": "server",
+      "default": false
     },
     {
       "path": "server.decoy.enabled",

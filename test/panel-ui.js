@@ -33,7 +33,10 @@ async function open(t, cfg = {}) {
       if (k === 'aria-controls') controls.set(v, this);
     }
     getAttribute(k) { return this.attributes.get(k); }
-    append(...nodes) { this.children.push(...nodes); }
+    append(...nodes) {
+      for (const child of nodes) child.parentElement = this;
+      this.children.push(...nodes);
+    }
     replaceChildren(...nodes) { this.children = nodes; }
     scrollIntoView() {}
     remove() {}
@@ -85,10 +88,15 @@ async function open(t, cfg = {}) {
   page.edit = (key, value) => {
     const field = byId('option-' + key);
     field.focus();
-    field.value = value;
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
     field.oninput();
   };
   page.revert = key => controls.get('option-' + key).click();
+  page.scope = key => {
+    const description = controls.get('option-' + key).parentElement.parentElement;
+    return description.children.find(node => node.className === 'scope').textContent;
+  };
   return page;
 }
 
@@ -245,4 +253,79 @@ test('legacy fields never appear as active controls and draft migration can be u
     strength: 'max', vm: { isa: { handlerDecoys: false } }, detectors: {},
     overrides: { 'ast.stringArray.encoding': 'xor-base64', 'vm.coverage': 0.9, 'detectors.mode': 'score' }
   });
+});
+
+test('migration preserves all eight restored server fields, including false and template-valued overrides', async t => {
+  const current = {
+    strength: 'max',
+    protocol: {
+      token: { bind: { ua: true } }, attest: { maxBytes: 4096 },
+      pow: { enabled: false }, challenge: { status: 429 }
+    },
+    server: { rateLimit: { enabled: false } },
+    overrides: {
+      'protocol.token.bind.ipPrefix': false,
+      'server.edgeFingerprint.enabled': false,
+      'protocol.pow.maxDifficulty': 24
+    }
+  };
+  const original = structuredClone(current);
+  original.protocol.pow.adaptive = true;
+  original.overrides['vm.isa.enginePoolSize'] = 8;
+  const page = await open(t, original);
+  const { byId: $, flush, file } = page;
+  const checkValues = () => {
+    assert.equal($('option-protocol.token.bind.ua').checked, true);
+    assert.equal($('option-protocol.token.bind.ipPrefix').checked, false);
+    assert.equal($('option-server.edgeFingerprint.enabled').checked, false);
+    assert.equal($('option-server.rateLimit.enabled').checked, false);
+    assert.equal($('option-protocol.pow.enabled').checked, false);
+    assert.equal($('option-protocol.pow.maxDifficulty').valueAsNumber, 24);
+    assert.equal($('option-protocol.attest.maxBytes').valueAsNumber, 4096);
+    assert.equal($('option-protocol.challenge.status').valueAsNumber, 429);
+  };
+  checkValues();
+  assert.equal($('legacyPaths').children.length, 2);
+  $('migrate').click();
+  await flush();
+  checkValues();
+  assert.equal($('legacy').hidden, true);
+  assert.equal($('undo').disabled, false);
+  $('undo').click();
+  $('export').click();
+  assert.deepEqual(JSON.parse(await page.blob.text()), original);
+  assert.equal($('save').disabled, true);
+  $('migrate').click();
+  await flush();
+  await $('save').click();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), current);
+  checkValues();
+});
+
+test('server scope labels follow strict mode and parent switches, including revert and undo', async t => {
+  const { byId: $, edit, flush, scope, revert } = await open(t, { strength: 'max' });
+  const strict = 'defense.virtualDebug.antiLLM.requireRuntimeProof';
+  const pow = 'protocol.pow.enabled';
+  const challenge = ['protocol.pow.baseDifficulty', 'protocol.pow.maxDifficulty', 'protocol.challenge.status'];
+  const inactive = key => '当前未启用，关联设置 · ' + key;
+  for (const key of [pow, ...challenge]) assert.equal(scope(key), inactive(strict));
+  assert.equal($('option-protocol.pow.maxDifficulty').valueAsNumber, 28);
+  edit(strict, false);
+  await flush();
+  for (const key of [pow, ...challenge]) assert.equal(scope(key), 'Node 服务端');
+  edit(pow, false);
+  edit('server.rateLimit.enabled', false);
+  await flush();
+  for (const key of challenge) assert.equal(scope(key), inactive(pow));
+  for (const key of ['perTokenPerMinute', 'perIpPerMinute']) {
+    assert.equal(scope('server.rateLimit.' + key), inactive('server.rateLimit.enabled'));
+  }
+  revert(pow);
+  await flush();
+  assert.equal($('option-protocol.pow.enabled').checked, true);
+  for (const key of challenge) assert.equal(scope(key), 'Node 服务端');
+  $('undo').click();
+  for (const key of [pow, ...challenge]) assert.equal(scope(key), inactive(strict));
+  assert.equal(scope('server.rateLimit.perIpPerMinute'), 'Node 服务端');
+  assert.equal($('save').disabled, true);
 });
