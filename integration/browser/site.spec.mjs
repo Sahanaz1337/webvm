@@ -31,3 +31,35 @@ for (const bundler of Object.keys(bundles)) {
     }
   }
 }
+
+async function orderResults(page, profile) {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(process.env.WEBVM_TEST_ORIGIN + '/orders/' + profile + '/index.html');
+  const results = await page.evaluate(async () => {
+    const it = quotes(Promise.resolve(7));
+    return {
+      division: [divide(1, 0), divide(1, -0), divide(-0, 2), divide(0, 0)],
+      prices: discounts([10, 20, 30]),
+      invoice: [bill.length, bill({ price: 3 }, 4)],
+      rest: [total.length, total(1, 4, 5)],
+      tax: tax.call({ rate: 9 }).call({ rate: 2 }),
+      strict: owner(),
+      sequence: [await it.next(), await it.next()]
+    };
+  });
+  expect(errors).toEqual([]);
+  return results;
+}
+
+for (const strength of strengths) {
+  test('orders / native JS parity / ' + strength, async ({ page, context }) => {
+    const reference = await orderResults(await context.newPage(), 'native');
+    expect(reference).toEqual({
+      division: [Infinity, -Infinity, -0, NaN], prices: [10, 19, 28],
+      invoice: [2, 13], rest: [1, 3], tax: 9, strict: true,
+      sequence: [{ value: 9, done: false }, { value: 7, done: true }]
+    });
+    expect(await orderResults(page, strength)).toEqual(reference);
+  });
+}

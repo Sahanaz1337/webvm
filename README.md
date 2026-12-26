@@ -131,6 +131,9 @@ npm --prefix integration ci --ignore-scripts
 npm run test:integration
 npm run bench -- --runs 7
 npm run bench:suspended -- --runs 7 --count 1000
+npm run bench:profiles -- --runs 7 --count 1000
 ```
+
+`bench:profiles` 对照原生 JavaScript 和五个默认档位，输出逐轮耗时、中位数和每个函数的构建路径。见[五档性能和语义复测](docs/verification.md#五档性能和语义复测)。
 
 `bench:suspended` 分别测量异步函数和同步生成器。可加 `--baseline <原版本检出目录>` 对同一输入交替计时。详见[复现方法](docs/verification.md#异步函数与生成器基准测试)。

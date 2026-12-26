@@ -408,7 +408,9 @@
     slots.length = fn.slots;
     for (var i = 0; i < slots.length; i++) slots[i] = undefined;
     var argLen = args ? args.length : 0;
-    for (i = 0; i < argLen && i < slots.length; i++) slots[i] = args[i];
+    // Extra arguments remain available through arguments/rest only.
+    var formalCount = fn.argumentCount === undefined ? slots.length : fn.argumentCount;
+    for (i = 0; i < argLen && i < formalCount && i < slots.length; i++) slots[i] = args[i];
     var cellMap = {};
     var cellSlots = fn.cellSlots || [];
     for (var cs = 0; cs < cellSlots.length; cs++) {
@@ -491,7 +493,11 @@
               }
               sp = vh.pushK(stack, sp, a);
               break;
-            case OPS.STORE_LOCAL: writeSlot(code[pc++], pop()); break;
+            case OPS.STORE_LOCAL:
+              a = code[pc++];
+              if (a < 0) cellMap[~a] = { v: pop() };
+              else writeSlot(a, pop());
+              break;
             case OPS.POP: sp--; break;
             case OPS.DUP: push(stack[sp - 1]); break;
             case OPS.SWAP: a = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = a; break;
@@ -636,7 +642,7 @@
                 var uk = code[pc++]; var ui = code[pc++];
                 ucells[ci] = (uk === 0) ? getCell(ui) : upcells[ui];
               }
-              push(makeClosure(cid, ucells));
+              push(makeClosure(cid, ucells, thisArg));
               break;
             case OPS.FOR_START:
               var kind = code[pc++];
@@ -686,30 +692,39 @@
   var miniVmId = null;
   function setMiniId(id) { miniVmId = id; }
 
-  function makeClosure(id, ucells) {
+  function makeClosure(id, ucells, lexicalThis) {
     var metadata = registry[id];
+    function receiver(value) {
+      if (!metadata || !metadata.sloppyThis) return value;
+      return value == null ? G : Object(value);
+    }
     // Closures have no source wrapper. Match the async generator protocol
     // emitted for top-level functions in asyncFunctionBody.
-    var closure = metadata && metadata.isGenerator && metadata.isAsync ? async function* () {
-      var it = exec(id, arguments, this, ucells);
-      var step = it.next();
-      try {
-        while (!step.done) {
-          var task = step.value, result;
-          try {
-            if (task.type === 'await') result = await task.value;
-            else if (task.type === 'yield') result = yield task.value;
-            else result = yield* task.value;
-          } catch (error) { step = it.throw(error); continue; }
-          step = it.next(result);
+    var closure;
+    if (metadata && metadata.lexicalThis) {
+      closure = (...args) => exec(id, args, lexicalThis, ucells);
+    } else if (metadata && metadata.isGenerator && metadata.isAsync) {
+      closure = async function* () {
+        var it = exec(id, arguments, receiver(this), ucells);
+        var step = it.next();
+        try {
+          while (!step.done) {
+            var task = step.value, result;
+            try {
+              if (task.type === 'await') result = await task.value;
+              else if (task.type === 'yield') result = yield task.value;
+              else result = yield* task.value;
+            } catch (error) { step = it.throw(error); continue; }
+            step = it.next(result);
+          }
+          return step.value;
+        } finally {
+          if (!step.done) it.return();
         }
-        return step.value;
-      } finally {
-        if (!step.done) it.return();
-      }
-    } : function () {
-      return exec(id, arguments, this, ucells);
-    };
+      };
+    } else {
+      closure = function () { return exec(id, arguments, receiver(this), ucells); };
+    }
     // Preserve the descriptors of native functions, including arity before
     // the first default or rest parameter. Older definitions have no fields.
     if (metadata && metadata.closureLength !== undefined) {

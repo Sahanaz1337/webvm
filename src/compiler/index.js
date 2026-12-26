@@ -84,7 +84,10 @@ const MINI_SRC = `async function sahMiniVM(code, K, env) {
     env.stats.steps = env.stats.steps + 1;
     if (op === 1) { stack.push(K[a]); }
     else if (op === 2) { stack.push(slots[a].v); }
-    else if (op === 3) { slots[a].v = stack.pop(); }
+    else if (op === 3) {
+      if (b) { slots[a] = { v: stack.pop() }; }
+      else { slots[a].v = stack.pop(); }
+    }
     else if (op === 4) { b = stack.pop(); a = stack.pop(); stack.push(a + b); }
     else if (op === 5) { b = stack.pop(); a = stack.pop(); stack.push(a - b); }
     else if (op === 6) { b = stack.pop(); a = stack.pop(); stack.push(a * b); }
@@ -195,6 +198,10 @@ class MiniEmitter {
       case 'VariableDeclaration':
         for (const d of s.declarations) {
           if (d.id.type !== 'Identifier' || !d.init) fail('mini decl');
+          for (const slot of this.outer.loopBindings(d.id)) {
+            this.e(36);
+            this.e(3, slot, 1);
+          }
           this.expr(d.init);
           this.e(3, this.slots.get(d.id.name));
         }
@@ -241,10 +248,18 @@ class MiniEmitter {
       }
       case 'ForStatement': {
         if (s.init) this.stmt(s.init);
+        const cloneIteration = () => {
+          for (const slot of this.outer.iterationBindings(s.init)) {
+            this.e(2, slot);
+            this.e(3, slot, 1);
+          }
+        };
+        cloneIteration();
         const cond = this.at();
         let jf = -1;
         if (s.test) { this.expr(s.test); jf = this.jump(21); }
         this.stmt(s.body);
+        cloneIteration();
         if (s.update) this.discard(s.update);
         this.e(20, cond);
         const end = this.at();
@@ -353,6 +368,7 @@ class Emitter {
     this.slotCount = 0;
     this.paramUnpack = [];
     this.cellSlots = new Set();
+    this.loopCaptures = new Set();
     this.closures = new Map();
     this.upNames = [];
     this.upIndexMap = new Map();
@@ -473,9 +489,49 @@ class Emitter {
     fail('pattern ' + pat.type);
   }
 
+  // Only captured lexical variables need new storage on a repeated entry.
+  // A var binding belongs to the function and stays shared across iterations.
+  declareBinding(path, pattern, kind) {
+    const repeated = kind !== 'var' && path.findParent(p => p.isFunction() || p.isLoop())?.isLoop();
+    this.collectPatternNames(pattern, name => {
+      const slot = this.declare(name, kind);
+      if (!repeated) return;
+      const binding = path.scope.getBinding(name);
+      if (!binding) return;
+      const outside = p => p.getFunctionParent()?.node !== this.node;
+      if (binding.referencePaths.some(outside) || binding.constantViolations.some(outside)) {
+        this.loopCaptures.add(slot);
+      }
+    });
+  }
+
+  loopBindings(pattern) {
+    const slots = [];
+    if (this.loopCaptures.size) this.collectPatternNames(pattern, name => {
+      const slot = this.slots.get(name);
+      if (this.loopCaptures.has(slot)) slots.push(slot);
+    });
+    return slots;
+  }
+
+  iterationBindings(init) {
+    if (!t.isVariableDeclaration(init, { kind: 'let' })) return [];
+    return init.declarations.flatMap(d => this.loopBindings(d.id));
+  }
+
+  freshBinding(slot, copy) {
+    if (copy) this.op(OPS.LOAD_LOCAL, slot);
+    else this.op(OPS.PUSH_UNDEF);
+    // Negative operands initialize a new cell. Ordinary stores update it.
+    this.op(OPS.STORE_LOCAL, ~slot);
+  }
+
   prepare() {
     const node = this.node;
 
+    // Reserve every positional argument before allocating destructured locals.
+    // Otherwise the first destructuring pattern overwrites later arguments.
+    const patterns = [];
     for (let pi = 0; pi < node.params.length; pi++) {
       const p = node.params[pi];
       if (p.type === 'Identifier') this.declare(p.name, 'param');
@@ -483,7 +539,6 @@ class Emitter {
         if (p.argument.type !== 'Identifier') fail('rest param pattern');
         if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.slots.set(p.argument.name, pi);
-        if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.paramUnpack.push({ rest: p.argument.name, tmp: pi, restIndex: pi });
       } else if (p.type === 'AssignmentPattern') {
         const defExpr = p.right;
@@ -493,16 +548,17 @@ class Emitter {
           this.slots.set(inner.name, pi);
         } else {
           this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
-          this.collectPatternNames(inner, (nm) => this.declare(nm, 'let'));
+          patterns.push(inner);
         }
         if (inner.type === 'Identifier') this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
       } else {
         if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') fail('param type');
         if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.paramUnpack.push({ pattern: p, tmp: pi });
-        this.collectPatternNames(p, (nm) => this.declare(nm, 'let'));
+        patterns.push(p);
       }
     }
+    for (const pattern of patterns) this.collectPatternNames(pattern, nm => this.declare(nm, 'let'));
 
     const self = this;
     this.fnPath.traverse({
@@ -512,11 +568,10 @@ class Emitter {
         p.skip();
       },
       VariableDeclarator(p) {
-        if (p.node.id.type === 'Identifier') self.declare(p.node.id.name, p.parent.kind);
-        else self.collectPatternNames(p.node.id, (nm) => self.declare(nm, p.parent.kind));
+        self.declareBinding(p, p.node.id, p.parent.kind);
       },
       CatchClause(p) {
-        if (p.node.param) self.collectPatternNames(p.node.param, (nm) => self.declare(nm, 'let'));
+        if (p.node.param) self.declareBinding(p, p.node.param, 'let');
       },
       CallExpression(p) {
         if (p.node.arguments.some(arg => t.isSpreadElement(arg))) self.hasSpreadCall = true;
@@ -629,6 +684,7 @@ class Emitter {
         break;
       case 'VariableDeclaration':
         for (const d of node.declarations) {
+          for (const slot of this.loopBindings(d.id)) this.freshBinding(slot, false);
           if (d.id.type !== 'Identifier') {
             if (!d.init) fail('pattern without init');
             const tmp = this.declare('__dtmp' + this.slotCount, 'var');
@@ -693,6 +749,9 @@ class Emitter {
           if (node.init.type === 'VariableDeclaration') this.stmt(node.init);
           else { this.expr(node.init); this.op(OPS.POP); }
         }
+        // The first test and each update use a fresh copy of the let bindings.
+        const bindings = this.iterationBindings(node.init);
+        for (const slot of bindings) this.freshBinding(slot, true);
         const condPos = this.here();
         let jEnd = -1;
         if (node.test) { this.expr(node.test); jEnd = this.emitJump(OPS.JMP_IF_FALSE); }
@@ -701,6 +760,7 @@ class Emitter {
         const ctx = this.loops.pop();
         const updatePos = this.here();
         for (const p of ctx.continues) this.patch(p, updatePos);
+        for (const slot of bindings) this.freshBinding(slot, true);
         if (node.update) { this.expr(node.update); this.op(OPS.POP); }
         this.op(OPS.JMP, condPos);
         const end = this.here();
@@ -811,6 +871,7 @@ class Emitter {
         const jOver = this.emitJump(OPS.JMP);
         const handlerPc = this.here();
         if (h.param) {
+          for (const slot of this.loopBindings(h.param)) this.freshBinding(slot, false);
           if (h.param.type === 'Identifier') this.op(OPS.STORE_LOCAL, this.slots.get(h.param.name));
           else { const es = this.declare('__ep' + this.slotCount, 'var'); this.op(OPS.STORE_LOCAL, es); this.unpackPattern(h.param, es); }
         } else this.op(OPS.POP);
@@ -1140,6 +1201,7 @@ function buildMeta(em, id, opts) {
     params: em.node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
     isAsync: !!em.node.async,
     isGenerator: !!em.node.generator,
+    argumentCount: em.node.params.length,
     slots: em.slotCount,
     consts: em.consts,
     handlers: em.handlers,
@@ -1153,6 +1215,10 @@ function buildMeta(em, id, opts) {
   if (em.parent) {
     const name = em.fnPath ? reportName(em.fnPath) : fnDisplayName(em.node);
     const boundary = em.node.params.findIndex(p => t.isAssignmentPattern(p) || t.isRestElement(p));
+    if (t.isArrowFunctionExpression(em.node)) meta.lexicalThis = true;
+    else if (!em.fnPath.isInStrictMode() && !em.node.body.directives?.some(d => d.value.value === 'use strict')) {
+      meta.sloppyThis = true;
+    }
     meta.closureName = name === '(anonymous)' ? '' : name;
     meta.closureLength = boundary < 0 ? em.node.params.length : boundary;
   }
@@ -1488,12 +1554,23 @@ function compileSource(source, opts = {}) {
     const em = item.em;
     const meta = item.meta;
     // Preserve simple original bindings used by the lexical callbacks.
-    if (!em.scopePlan) node.params = node.params.map((_, i) => t.identifier('__warg' + i));
+    if (!em.scopePlan) {
+      // Preserve Function.length without running the original defaults twice.
+      node.params = node.params.map((param, i) => {
+        const id = t.identifier('__warg' + i);
+        if (t.isRestElement(param)) return t.restElement(id);
+        if (t.isAssignmentPattern(param)) return t.assignmentPattern(id, t.unaryExpression('void', t.numericLiteral(0)));
+        return id;
+      });
+    }
     const upCells = t.arrayExpression(em.upNames.map((nm) =>
       t.objectExpression([t.objectProperty(t.identifier('v'), t.identifier(nm))])
     ));
     const argsExpr = node.type === 'ArrowFunctionExpression'
-      ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
+      ? t.arrayExpression(node.params.map(param => {
+        if (t.isRestElement(param)) return t.spreadElement(t.cloneNode(param.argument));
+        return t.cloneNode(t.isAssignmentPattern(param) ? param.left : param);
+      }))
       : t.identifier('arguments');
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
       t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
@@ -1505,8 +1582,8 @@ function compileSource(source, opts = {}) {
       : t.blockStatement([
         t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
       ]);
+    if (t.isBlockStatement(originalBody)) node.body.directives = originalBody.directives;
     if (em.scopePlan) {
-      node.body.directives = originalBody.directives;
       // Replace only this body. Preserve the surrounding file and comments.
       source = source.slice(0, originalBody.start) + generate(node.body).code + source.slice(originalBody.end);
     }
