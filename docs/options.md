@@ -1,6 +1,6 @@
 # 配置字段索引
 
-[首页](../README.md) · [升级指南](configuration.md#迁移到-0130) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
+[首页](../README.md) · [升级指南](configuration.md#迁移到-0140) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
 
 运行 `node scripts/option-reference.js` 可以从字段表重新生成本页。每个字段只列一次。默认值来自基础模板，各档位的合并结果见 `plan --json`。
 
@@ -10,11 +10,11 @@
 | --- | ---: |
 | 项目设置 | 4 |
 | 仅作描述或界面显示 | 4 |
-| 构建工具 | 28 |
-| 浏览器 | 40 |
+| 构建工具 | 29 |
+| 浏览器 | 41 |
 | 浏览器与服务端 | 21 |
 | Node 服务端 | 25 |
-| 旧版保留项，当前忽略 | 64 |
+| 旧版保留项，当前忽略 | 62 |
 
 ## 项目设置
 
@@ -52,6 +52,7 @@
 | `vm.nested.enabled` | 启用嵌套虚拟化 | `true` |
 | `vm.isa.opcodeRandomization` | 随机 opcode 映射 | `true` |
 | `vm.isa.enginePoolSize` | 同一解释器的可复用执行实例数 | `1` |
+| `vm.isa.handlerVariants` | 按参数个数区分的函数调用路径数 | `1` |
 | `vm.isa.handlerDecoys` | 诱饵 handler | `true` |
 | `vm.isa.superOps` | 运行时合并相邻指令 | `false` |
 | `vm.antiDebugTiming.enabled` | 反调试计时门 | `false` |
@@ -84,6 +85,7 @@
 | `detectors.items.debuggerTiming.enabled` | 断点计时 · 启用 | `false` |
 | `detectors.items.stackCheck.enabled` | 调用栈校验 · 启用 | `false` |
 | `defense.enabled` | 启用分层防御总开关 | `true` |
+| `defense.response` | 全局诊断方式 | `"perCheck"` |
 | `defense.vmSelfDefense.integrity.enabled` | 代码完整性验证 | `true` |
 | `defense.vmSelfDefense.integrity.mode` | 完整性失败响应 | `"decoy"` |
 | `defense.vmSelfDefense.integrity.checkInterval` | 完整性检查间隔(ms) | `250` |
@@ -188,7 +190,6 @@
 | `shell.csp.mode` | CSP 模式 |
 | `vm.nested.threshold` | 嵌套阈值 |
 | `vm.isa.metamorphic` | 变形引擎 |
-| `vm.isa.handlerVariants` | handler 变体数 |
 | `vm.isa.threadedDispatch` | 线索化分发 |
 | `vm.isa.keyedDispatch` | IP 键控分发 |
 | `vm.registers.indexXor` | 寄存器索引 XOR |
@@ -225,7 +226,6 @@
 | `server.decoy.enabled` | 诱饵响应 |
 | `runtime.requestBudget` | 请求预算 |
 | `runtime.beacon.enabled` | 卸载上报 |
-| `defense.response` | 默认响应策略 |
 | `defense.vmSelfDefense.workflowDisruption.enabled` | 代理工作流程中断 |
 | `defense.vmSelfDefense.workflowDisruption.mode` | 流程中断响应 |
 | `defense.virtualDebug.fingerprint.enabled` | 环境指纹识别 |

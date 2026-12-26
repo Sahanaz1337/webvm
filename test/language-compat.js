@@ -58,13 +58,25 @@ test('max build matches JavaScript values and exception classes', async t => {
     assert.deepEqual(paths.sort(), names.map(name => name + '.js').sort(), status);
   }
   assert.deepEqual([...dynamicScopeFiles].sort(), ['direct-eval.js', 'with.js']);
+  const reasons = Object.fromEntries(functions.filter(f => f.status !== 'nested')
+    .map(f => [f.name, [f.reason, f.detail || '']]));
+  assert.deepEqual(reasons, {
+    invoice: ['nested_unsupported', 'mini expr MemberExpression'],
+    account: ['nested_unsupported', 'mini expr FunctionExpression'],
+    add: ['upvalue', ''],
+    quote: ['async', ''],
+    validate: ['nested_unsupported', 'mini stmt ThrowStatement'],
+    peak: ['spread', 'spread'],
+    subtotal: ['direct_eval', ''],
+    lookup: ['with', '']
+  });
   const runtime = new vm.Script(fs.readFileSync(path.join(output, 'sah-runtime.js'), 'utf8'));
   for (const fixture of fixtures) {
     await t.test(fixture.name, async () => {
       const file = fixture.name + '.js';
       const raw = fs.readFileSync(path.join(input, file), 'utf8');
       const generated = fs.readFileSync(path.join(output, file), 'utf8');
-      if (dynamicScopeFiles.includes(file)) assert.equal(generated, raw);
+      if (expectedPaths.fallback.includes(fixture.name)) assert.equal(generated, raw);
       const decisions = functions.filter(fn => fn.file === file).map(fn => fn.reason);
       assert.ok(decisions.length, 'missing source function record for ' + file);
       const native = load(raw);

@@ -35,7 +35,7 @@ function build(t, overrides = {}, extra = {}) {
     subjects[name] = realm.subject;
   }
   const stats = () => structuredClone(realm.__sah.executionStats());
-  return { ...subjects, stats };
+  return { ...subjects, stats, coverage: result.coverage };
 }
 
 test('max uses eight independent synchronous instances and fuses real instruction pairs', t => {
@@ -148,3 +148,39 @@ test('native async resumption preserves nested await, catch, rethrow and neighbo
   await assert.rejects(resume(() => Promise.reject(problem)), e => e === problem);
   await assert.rejects(resume(() => { throw problem; }), e => e === problem);
 });
+
+for (const nested of [false, true]) {
+  test('numeric updates use one ToNumeric conversion, nested=' + nested, t => {
+    const sources = {
+      afterInc: 'function afterInc(n) { return n++; }',
+      beforeInc: 'function beforeInc(n) { return ++n; }',
+      afterDec: 'function afterDec(n) { return n--; }',
+      beforeDec: 'function beforeDec(n) { return --n; }',
+      stored: 'function stored(n) { n++; return n; }',
+      counter: 'function counter(n) { return function bump() { return n++; }; }'
+    };
+    const built = build(t, { 'vm.nested.enabled': nested }, sources);
+    const { counter, ...updates } = sources;
+    for (const [name, source] of Object.entries(updates)) {
+      const decision = built.coverage.functions.find(f => f.file === name + '.js');
+      assert.equal(decision.status, nested ? 'nested' : 'single', name);
+      const original = vm.runInNewContext('(' + source + ')');
+      for (const n of [0, -0, 1.5, NaN, Infinity, '7', undefined, null, true, 4n, 2n ** 100n]) {
+        assert.equal(built[name](n), original(n), name + ' ' + String(n));
+      }
+      const hints = [];
+      const boxed = { [Symbol.toPrimitive](hint) { hints.push(hint); return 4n; } };
+      assert.equal(built[name](boxed), original(4n));
+      assert.deepEqual(hints, ['number']);
+      assert.throws(() => built[name](Symbol()), { name: 'TypeError' });
+      const reason = new Error('conversion');
+      assert.throws(() => built[name]({ valueOf() { throw reason; } }), error => error === reason);
+    }
+    for (const n of ['7', 4n]) {
+      const expected = vm.runInNewContext('(' + counter + ')')(n);
+      const actual = built.counter(n);
+      assert.deepEqual([actual(), actual(), actual()], [expected(), expected(), expected()]);
+    }
+    assert.equal(built.stats().busy, 0);
+  });
+}

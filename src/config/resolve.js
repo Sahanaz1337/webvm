@@ -124,6 +124,15 @@ function inactiveOptions(cfg) {
       inactive[path] = 'ast.' + group + '.enabled';
     }
   }
+  if (!cfg.defense.enabled) inactive['defense.response'] = 'defense.enabled';
+  if (cfg.defense.enabled && cfg.defense.response !== 'perCheck') {
+    for (const path of [
+      'defense.vmSelfDefense.integrity.mode', 'defense.vmSelfDefense.hookDetection.mode',
+      'defense.vmSelfDefense.proxyTraps.mode', 'defense.vmSelfDefense.stackValidation.mode',
+      'defense.vmSelfDefense.workflowDisruption.decoyCycles',
+      'defense.virtualDebug.devtools.response', 'defense.virtualDebug.breakpointNeutralization.response'
+    ]) inactive[path] = 'defense.response';
+  }
   if (!cfg.shell.enabled) inactive['shell.integrity.enabled'] = 'shell.enabled';
   if (cfg.vm.enabled && cfg.vm.include.length) {
     inactive['vm.coverage'] = inactive['vm.scoreThreshold'] = 'vm.include';

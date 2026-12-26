@@ -1,6 +1,20 @@
-# WebVM 0.13.0 实测记录
+# WebVM 0.14.0 实测记录
 
-[首页](../README.md) · [配置迁移](configuration.md#迁移到-0130) · [服务端接入](attestation.md) · [字段索引](options.md)
+[首页](../README.md) · [配置迁移](configuration.md#迁移到-0140) · [服务端接入](attestation.md) · [字段索引](options.md)
+
+## 0.14.0 的复核结果
+
+沿用 0.13.0 的 16 份脚本、17 个源函数和 38 组输入。38 组结果全部与原生一致，9 个函数嵌套、5 个单层、3 个原生回退，策略跳过 0 个。嵌套比例为 9/17（52.94%），与上版相同。14/17（82.35%）进入至少一层 VM。新增样本单独统计。
+
+| 检查 | 输入与实测 |
+| --- | --- |
+| [调用路径](https://github.com/Sahanaz1337/webvm/blob/main/test/call-semantics.js) | 每种调用分别测试 0 至 7 个实参及 9 个实参，切换 1、3、8 条路径。普通调用、方法、构造器共 81 组，逐次核对返回值、接收对象、构造器及路径计数 |
+| 8 路计数 | 每类调用得到 `[2, 1, 1, 1, 1, 1, 1, 1]`。7 和 9 个实参走通用路径，0 至 6 各走一条专用路径 |
+| 方法求值顺序 | 先读键、取方法，再求实参，最后使用原接收对象调用。属性读取抛错时不求实参，方法值不可调用时先求实参再抛出 TypeError |
+| [数值与闭包](https://github.com/Sahanaz1337/webvm/blob/main/test/execution.js) | 两种执行路径均核对前置和后置的增减、写回、负零、NaN、BigInt、字符串和异常。带 `Symbol.toPrimitive` 的对象只收到一次 `number`，闭包连续三次写回的结果与原生一致 |
+| [浏览器诊断](https://github.com/Sahanaz1337/webvm/blob/main/test/client-diagnostics.js) | `report` 记录事件，`warn` 每类只警告一次。控制台抛错时仍保留业务返回值。旧全局值在兼容模式下产生迁移诊断 |
+
+`handlerVariants` 统计按实参数量选择的调用路径，统计值不代表每个操作码有多个随机变体。`max` 的全局诊断默认值变为 `report`，单项响应优先级及旧文件处理见[迁移说明](configuration.md#迁移到-0140)。
 
 ## 0.13.0 的执行统计
 
@@ -17,32 +31,32 @@
 
 [原始样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-fixtures.js)中 `account` 与 `add` 共用同一文件。8 个函数合计 7 份脚本、13 组原有输入，额外的[行为测试](https://github.com/Sahanaz1337/webvm/blob/main/test/observable-behavior.js)按函数单独核对。浏览器测试将原生脚本与产物放在两个独立的页面中。
 
-| 函数 | 本次路径 | 对照结果 |
+| 函数 | 构建路径与原因 | 对照结果 |
 | --- | --- | --- |
-| `invoice` | 单层 | 属性读取和数值转换顺序相同。Node 中 `null` 和 `undefined` 的异常消息与原生一致 |
-| `account` | 单层 | 多次创建的闭包各自保留状态 |
-| `add` | 单层 | 函数名为 `add`，`length` 为 1，转换失败后仍保留原来的值 |
-| `quote` | 单层 | 微任务顺序为 `m1, 5, m2, m3`，拒绝原因保留对象身份，thenable 的 `then` 只读取一次 |
-| `validate` | 单层 | 负数抛出 `RangeError`，对象与负零原样返回 |
-| `peak` | 原生 | 自定义迭代器先完成取值再进行数值转换，抛错时保留原异常 |
-| `subtotal` | 原生 | 直接 `eval` 读取参数与局部变量，数值和字符串结果分别为 `10` 和 `'82'` |
-| `lookup` | 原生 | `with` 保留继承属性的接收对象与 `Symbol.unscopables` 语义 |
+| `invoice` | 单层，`MemberExpression` 读取订单属性 | 属性读取和数值转换顺序相同。Node 中 `null` 和 `undefined` 的异常消息与原生一致 |
+| `account` | 单层，`FunctionExpression` 创建闭包 | 多次创建的闭包各自保留状态 |
+| `add` | 单层，`upvalue` 捕获外层的 `start` | 函数名为 `add`，`length` 为 1，转换失败后仍保留原来的值 |
+| `quote` | 单层，`async` 需要暂停和恢复 | 微任务顺序为 `m1, 5, m2, m3`，拒绝原因保留对象身份，thenable 的 `then` 只读取一次 |
+| `validate` | 单层，`ThrowStatement` 抛出异常 | 负数抛出 `RangeError`，对象与负零原样返回 |
+| `peak` | 原生，`spread` 在调用处展开迭代器 | 自定义迭代器先完成取值再进行数值转换，抛错时保留原异常 |
+| `subtotal` | 原生，`direct_eval` 动态读取局部变量 | 直接 `eval` 读取参数与局部变量，数值和字符串结果分别为 `10` 和 `'82'` |
+| `lookup` | 原生，`with` 动态查找名称 | `with` 保留继承属性的接收对象与 `Symbol.unscopables` 语义 |
 
 三个回退样本均逐字节保留。以上结果只描述这些具体输入和断言。
 
 ## 旧版 max 的 8 项预设
 
-对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。0.13.0 接入其中 2 项执行设置。下表中的请求测试使用 Node 参考服务端。
+对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。0.13.0 接入其中 2 项执行设置。0.14.0 为 2 个字段提供了限定用途，旧的随机处理器和全局假结果模式均未实现。下表中的请求测试使用 Node 参考服务端。
 
-| 字段 | 0.10.0 值 | 0.13.0 实测或状态 |
+| 字段 | 0.10.0 值 | 0.14.0 实测或状态 |
 | --- | --- | --- |
 | `protocol.token.bind.ipPrefix` | `true` | 同网段通过，跨网段拒绝。缺少地址时拒绝签票。覆盖 IPv4、IPv6 和 IPv4 映射地址 |
 | `server.edgeFingerprint.enabled` | `true` | 宿主标记缺失时拒绝签票，标记变更时拒绝首次请求和后续 Cookie 请求 |
 | `protocol.pow.maxDifficulty` | `28` | 通过上限校验，越界则配置解析失败。严格模式下不发挑战，兼容模式才使用挑战难度 |
 | `vm.isa.enginePoolSize` | `8` | 同一解释器的 8 个同步执行实例，分别复用操作栈和局部存储 |
-| `vm.isa.handlerVariants` | `8` | 旧键，未实现多种处理器版本 |
+| `vm.isa.handlerVariants` | `8` | 按实参数量分成 8 条调用路径 |
 | `vm.isa.superOps` | `true` | 支持 4 种相邻指令的运行时合并 |
-| `defense.response` | `decoy` | 旧键，未实现全局响应设置 |
+| `defense.response` | `decoy` | 支持全局诊断，`max` 使用 `report`，旧值产生迁移提示 |
 | `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 旧键，未实现此模式 |
 
 `vm.isa.metamorphic`、`vm.isa.threadedDispatch`、`vm.isa.keyedDispatch`、`vm.registers.indexXor`、`vm.registers.valueXor`、`shell.chunkEncryption.*` 和 `shell.nestedVm.*` 也仍是旧字段。实际嵌套选项为 `vm.nested.enabled`。所有旧键都保留在字段表内，普通校验报告 `ignored`，严格校验失败。
@@ -87,7 +101,7 @@
 
 ```sh
 npm ci
-node --test test/language-compat.js test/observable-behavior.js test/execution.js test/panel-ui.js
+node --test test/language-compat.js test/observable-behavior.js test/execution.js test/call-semantics.js test/client-diagnostics.js test/panel-ui.js
 npm test
 npm --prefix integration ci --ignore-scripts
 npm run test:integration

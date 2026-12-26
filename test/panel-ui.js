@@ -231,13 +231,13 @@ test('conflict keeps edits through cancel, another preview and failed reload unt
 test('legacy fields never appear as active controls and draft migration can be undone', async t => {
   const original = {
     strength: 'max',
-    vm: { isa: { handlerVariants: 8, handlerDecoys: false } },
+    vm: { isa: { threadedDispatch: true, handlerDecoys: false } },
     detectors: { mode: 'block' },
     overrides: { 'vm.registers.valueXor': true, 'ast.stringArray.encoding': 'rc4', 'vm.coverage': 0.9 }
   };
   const page = await open(t, original);
   const { byId: $, flush } = page;
-  assert.equal($('option-vm.isa.handlerVariants'), undefined);
+  assert.equal($('option-vm.isa.threadedDispatch'), undefined);
   assert.equal($('legacy').hidden, false);
   assert.equal($('legacyPaths').children.length, 4);
   $('migrate').click();
@@ -258,7 +258,7 @@ test('legacy fields never appear as active controls and draft migration can be u
 test('migration keeps a custom execution pool and an explicit instruction fusion opt-out on max', async t => {
   const original = {
     strength: 'max',
-    vm: { isa: { enginePoolSize: 5, handlerVariants: 8 } },
+    vm: { isa: { enginePoolSize: 5, metamorphic: true } },
     overrides: { 'vm.isa.superOps': false, 'vm.isa.keyedDispatch': true }
   };
   const { byId: $, file, flush, edit, revert } = await open(t, original);
@@ -288,6 +288,72 @@ test('migration keeps a custom execution pool and an explicit instruction fusion
   });
 });
 
+test('migration keeps custom call paths and offers only current diagnostic modes in every locale', async t => {
+  const original = {
+    strength: 'max',
+    vm: { isa: { handlerVariants: 3 } },
+    defense: { response: 'deny' },
+    overrides: { 'defense.vmSelfDefense.workflowDisruption.mode': 'report' }
+  };
+  const page = await open(t, original);
+  const { byId: $, file, flush, edit } = page;
+  const count = $('option-vm.isa.handlerVariants');
+  const response = $('option-defense.response');
+  assert.equal(count.valueAsNumber, 3);
+  assert.equal(response.value, 'report');
+  assert.equal($('legacyPaths').children.length, 2);
+  for (const locale of ['Eng', 'TW_ZH', 'ZH_CN']) {
+    $('locale').value = locale;
+    await $('locale').onchange();
+    const labels = require('../root/sahanaz1337/i18n/' + locale + '.json').enums['defense.response'];
+    assert.deepEqual(response.children.map(item => item.value), ['perCheck', 'report', 'warn']);
+    for (const item of response.children) assert.equal(item.text, labels[item.value]);
+  }
+  $('migrate').click();
+  await flush();
+  assert.equal($('legacy').hidden, true);
+  assert.equal(count.valueAsNumber, 3);
+  assert.equal(response.value, 'report');
+  $('export').click();
+  assert.deepEqual(JSON.parse(await page.blob.text()), {
+    strength: 'max', vm: { isa: { handlerVariants: 3 } },
+    defense: {}, overrides: { 'defense.response': 'report' }
+  });
+  $('undo').click();
+  assert.equal($('legacy').hidden, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), original);
+  edit('defense.response', 'warn');
+  await flush();
+  $('migrate').click();
+  await flush();
+  await $('save').click();
+  assert.equal(response.value, 'warn');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), {
+    strength: 'max', vm: { isa: { handlerVariants: 3 } },
+    defense: { response: 'warn' }, overrides: {}
+  });
+});
+
+test('template values chosen on max are saved as explicit call and diagnostic overrides', async t => {
+  const { byId: $, file, edit, flush } = await open(t, { strength: 'max' });
+  const count = $('option-vm.isa.handlerVariants');
+  const response = $('option-defense.response');
+  assert.equal(count.valueAsNumber, 8);
+  assert.equal(response.value, 'report');
+  edit('vm.isa.handlerVariants', '9');
+  assert.equal(count.getAttribute('aria-invalid'), 'true');
+  assert.equal($('save').disabled, true);
+  edit('vm.isa.handlerVariants', '1');
+  edit('defense.response', 'perCheck');
+  await flush();
+  await $('save').click();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), {
+    strength: 'max', overrides: { 'vm.isa.handlerVariants': 1, 'defense.response': 'perCheck' }
+  });
+  assert.equal(count.valueAsNumber, 1);
+  assert.equal(response.value, 'perCheck');
+});
+
 test('migration preserves all eight restored server fields, including false and template-valued overrides', async t => {
   const current = {
     strength: 'max',
@@ -304,7 +370,7 @@ test('migration preserves all eight restored server fields, including false and 
   };
   const original = structuredClone(current);
   original.protocol.pow.adaptive = true;
-  original.overrides['vm.isa.handlerVariants'] = 8;
+  original.overrides['vm.isa.keyedDispatch'] = true;
   const page = await open(t, original);
   const { byId: $, flush, file } = page;
   const checkValues = () => {

@@ -60,7 +60,7 @@
 
   var DEFAULTS = {
     enabled: true,
-    response: 'decoy',
+    response: 'perCheck',
     vmSelfDefense: {
       integrity: { enabled: true, mode: 'decoy', checkInterval: 250 },
       hookDetection: { enabled: true, mode: 'report', checkInterval: 1000 },
@@ -133,11 +133,22 @@
     return cur;
   }
 
-  /** Record a defense hit and apply that check's response policy. */
+  /** Reporting modes leave application return values and exceptions alone. */
   function trip(name, mode, detail) {
+    var first = !state.hits[name];
     state.hits[name] = true;
     state.checks++;
     if (!state.reason) state.reason = name + (detail ? ':' + detail : '');
+    if (conf.response === 'warn' || conf.response === 'report') {
+      if (conf.response === 'warn' && first) {
+        // Log only the category, once. A missing or throwing console must not
+        // interfere with an application call.
+        try {
+          if (G.console && typeof G.console.warn === 'function') G.console.warn('[WebVM]', name);
+        } catch (ignored) {}
+      }
+      return true;
+    }
     if (mode === 'decoy' || mode === 'disrupt' || mode === 'deny') {
       state.decoy = true;
       if (mode === 'deny') {
@@ -451,6 +462,7 @@
   function snapshot() {
     return {
       enabled: conf.enabled,
+      response: conf.response,
       hits: Object.assign({}, state.hits),
       decoy: state.decoy,
       reason: state.reason,

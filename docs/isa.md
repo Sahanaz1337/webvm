@@ -2,7 +2,7 @@
 
 [构建流程](architecture.md) · [编译器](../src/compiler/index.js) · [运行时](../src/runtime/sah-runtime.js)
 
-本表依据 WebVM 0.13.0 的 `OPS` 定义，列出 0 至 68 共 69 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
+本表依据 WebVM 0.14.0 的 `OPS` 定义，列出 0 至 70 共 71 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
 
 ## 执行模型
 
@@ -56,8 +56,8 @@
 | 41 | `JMP_IF_TRUE` | target | 弹出条件，真则跳 |
 | 42 | `JMP_IF_NULLISH` | target | 栈顶为 null/undefined 则跳（保留栈顶值） |
 | 43 | `CALL` | argc | f(...args) |
-| 44 | `CALL_METHOD` | argc | `obj[k](...args)` |
-| 45 | `NEW` | argc | Reflect.construct(C,args) |
+| 44 | `CALL_METHOD` | argc | 兼容旧版按属性键调用方法的指令 |
+| 45 | `NEW` | argc | 使用给定实参调用构造器 |
 | 46 | `RET` | - | 弹出并返回 |
 | 47 | `GET_PROP` | constIdx / slot | obj[name] |
 | 48 | `SET_PROP` | constIdx / slot | obj[name]=v |
@@ -81,6 +81,10 @@
 | 66 | `SLICE_FROM` | start | 收集数组解构的剩余项 |
 | 67 | `YIELD` | - | 产出值并等待下一次恢复 |
 | 68 | `YIELD_STAR` | - | 将迭代委托给另一可迭代对象 |
+| 69 | `CALL_RECEIVER` | argc | 使用求值实参前取得的方法和原接收对象调用函数 |
+| 70 | `UPDATE_VALUE` | flags | 执行数值更新，依次压入表达式结果和待写回的新值 |
+
+`UPDATE_VALUE` 的最低位为 1 时自增，为 0 时自减。第 2 位为 1 时取前置结果，为 0 时取后置结果。执行一次数值转换，保留 Number 或 BigInt 类型。随后的局部变量或闭包写入只消耗新值。
 
 ## 语义与回退
 

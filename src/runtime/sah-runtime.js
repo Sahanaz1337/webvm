@@ -22,7 +22,7 @@
     THROW: 54, AWAIT: 55, LOAD_THIS: 56, PUSH_ARGUMENTS: 57,
     GET_GLOBAL: 58, CLOSURE: 59, UPVAL_LOAD: 60, UPVAL_STORE: 61,
     FOR_START: 62, FOR_STEP: 63,
-    JMP_IF_NOT_UNDEF: 64, REST_ARGS: 65, SLICE_FROM: 66, YIELD: 67, YIELD_STAR: 68
+    JMP_IF_NOT_UNDEF: 64, REST_ARGS: 65, SLICE_FROM: 66, YIELD: 67, YIELD_STAR: 68, CALL_RECEIVER: 69, UPDATE_VALUE: 70
   };
 
   var G = (typeof globalThis !== 'undefined') ? globalThis : root;
@@ -95,9 +95,53 @@
     engines.push({ busy: false, calls: 0, slots: [], stack: [] });
   }
 
+  // Only argument count selects the path. Common arities avoid allocating
+  // a temporary array. The zero slot handles any number of arguments.
+  var variants = execution && execution.handlerVariants;
+  if (!Number.isInteger(variants) || variants < 1 || variants > 8) variants = 1;
+  var plainCalls = new Array(variants).fill(0);
+  var methodCalls = new Array(variants).fill(0);
+  var constructCalls = new Array(variants).fill(0);
+  var callWith = Function.prototype.call.bind(Function.prototype.call);
+  var reflectApply = Reflect.apply;
+  var reflectConstruct = Reflect.construct;
+
+  function invoke(op, fn, receiver, s, i, count) {
+    var index = count + 1 < variants ? count + 1 : 0;
+    var construct = op === OPS.NEW;
+    var calls = construct ? constructCalls : op === OPS.CALL ? plainCalls : methodCalls;
+    calls[index]++;
+    if (index === 0) {
+      var args = s.slice(i, i + count);
+      return construct ? reflectConstruct(fn, args) : reflectApply(fn, receiver, args);
+    }
+    if (construct) {
+      switch (count) {
+        case 0: return new fn();
+        case 1: return new fn(s[i]);
+        case 2: return new fn(s[i], s[i+1]);
+        case 3: return new fn(s[i], s[i+1], s[i+2]);
+        case 4: return new fn(s[i], s[i+1], s[i+2], s[i+3]);
+        case 5: return new fn(s[i], s[i+1], s[i+2], s[i+3], s[i+4]);
+        case 6: return new fn(s[i], s[i+1], s[i+2], s[i+3], s[i+4], s[i+5]);
+      }
+    }
+    switch (count) {
+      case 0: return callWith(fn, receiver);
+      case 1: return callWith(fn, receiver, s[i]);
+      case 2: return callWith(fn, receiver, s[i], s[i+1]);
+      case 3: return callWith(fn, receiver, s[i], s[i+1], s[i+2]);
+      case 4: return callWith(fn, receiver, s[i], s[i+1], s[i+2], s[i+3]);
+      case 5: return callWith(fn, receiver, s[i], s[i+1], s[i+2], s[i+3], s[i+4]);
+      case 6: return callWith(fn, receiver, s[i], s[i+1], s[i+2], s[i+3], s[i+4], s[i+5]);
+    }
+  }
+
   function executionStats() {
     return {
       enginePoolSize: engines.length, superOps: superOps, fusedPairs: fusedPairs,
+      handlerVariants: variants,
+      callHandlers: { plain: plainCalls.slice(), method: methodCalls.slice(), construct: constructCalls.slice() },
       overflow: overflow,
       calls: engines.map(function (engine) { return engine.calls; }),
       busy: engines.filter(function (engine) { return engine.busy; }).length
@@ -225,6 +269,15 @@
             case OPS.SNEQ: b = pop(); a = pop(); push(a !== b); break;
             case OPS.IN: b = pop(); a = pop(); push(a in b); break;
             case OPS.INSTANCEOF: b = pop(); a = pop(); push(a instanceof b); break;
+            case OPS.UPDATE_VALUE:
+              // Preserve native coercion order and the original numeric type.
+              // The following store consumes the new value, leaving the result.
+              a = pop();
+              c = code[pc++];
+              b = (c & 1) ? a++ : a--;
+              push((c & 2) ? a : b);
+              push(a);
+              break;
             case OPS.NEG: push(-pop()); break;
             case OPS.NOT: push(!pop()); break;
             case OPS.BIT_NOT: push(~pop()); break;
@@ -235,29 +288,20 @@
             case OPS.JMP_IF_TRUE: a = code[pc++]; if (pop()) pc = a; break;
             case OPS.JMP_IF_NULLISH: a = code[pc++]; if (stack[sp - 1] == null) pc = a; break;
             case OPS.CALL:
-              n = code[pc++];
-              arr = new Array(n);
-              for (i = n - 1; i >= 0; i--) arr[i] = pop();
-              fnv = pop();
-              if (typeof fnv !== 'function') throw new TypeError('callee is not a function');
-              push(fnv.apply(undefined, arr));
-              break;
+            case OPS.CALL_RECEIVER:
             case OPS.CALL_METHOD:
-              n = code[pc++];
-              arr = new Array(n);
-              for (i = n - 1; i >= 0; i--) arr[i] = pop();
-              key = pop();
-              obj = pop();
-              fnv = obj[key];
-              if (typeof fnv !== 'function') throw new TypeError(String(key) + ' is not a function');
-              push(fnv.apply(obj, arr));
-              break;
             case OPS.NEW:
               n = code[pc++];
-              arr = new Array(n);
-              for (i = n - 1; i >= 0; i--) arr[i] = pop();
+              sp -= n;
+              var start = sp;
               fnv = pop();
-              push(Reflect.construct(fnv, arr));
+              obj = undefined;
+              if (op === OPS.CALL_RECEIVER || op === OPS.CALL_METHOD) {
+                obj = pop();
+                // Compatibility with the key-based method calls in old files.
+                if (op === OPS.CALL_METHOD) fnv = obj[fnv];
+              }
+              push(invoke(op, fnv, obj, stack, start, n));
               break;
             case OPS.RET: return pop();
             case OPS.GET_PROP:

@@ -170,3 +170,57 @@ test('max / observable values, function metadata and microtask order', async ({ 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('max / numeric updates, receiver evaluation order and constructor calls', async ({ page, context }) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'webvm-browser-calls-'));
+  try {
+    const input = path.join(root, 'dist');
+    const output = path.join(root, 'out');
+    mkdirSync(input);
+    writeFileSync(path.join(input, 'calls.js'), [
+      'globalThis.prevValue = function prevValue(n) { return n++; };',
+      'globalThis.nextValue = function nextValue(n) { return ++n; };',
+      'globalThis.readItem = function readItem(o, arg) { return o.load(arg()); };',
+      'globalThis.createItem = function createItem(C, value) { return new C(value); };'
+    ].join('\n'));
+    const result = pack({ input, output, config: { strength: 'max' }, strict: true });
+    expect(result.coverage.fallback).toBe(0);
+    expect(result.virtualized).toBe(4);
+
+    async function observe(target, folder) {
+      await target.addScriptTag({ path: path.join(folder, 'calls.js') });
+      return target.evaluate(() => {
+        const log = [];
+        const owner = {
+          get load() {
+            log.push('get');
+            return function (value) { log.push(this === owner ? 'owner' : 'lost'); return value; };
+          }
+        };
+        const item = globalThis.readItem(owner, () => {
+          log.push('argument');
+          Object.defineProperty(owner, 'load', { value: () => -1 });
+          return 9;
+        });
+        class Item { constructor(value) { this.value = value; } }
+        const created = globalThis.createItem(Item, item);
+        const boxed = { [Symbol.toPrimitive](hint) { log.push(hint); return 4n; } };
+        const before = globalThis.prevValue(boxed);
+        return [typeof before, String(before), globalThis.nextValue('7'), created instanceof Item, created.value, log];
+      });
+    }
+    const original = await context.newPage();
+    const expected = await observe(original, input);
+    expect(expected).toEqual(['bigint', '4', 8, true, 9, ['get', 'argument', 'owner', 'number']]);
+    await page.addScriptTag({ path: path.join(output, 'sah-runtime.js') });
+    expect(await observe(page, output)).toEqual(expected);
+    const stats = await page.evaluate(() => globalThis.__sah.executionStats());
+    expect(stats.handlerVariants).toBe(8);
+    expect(stats.callHandlers.plain[1]).toBeGreaterThan(0);
+    expect(stats.callHandlers.method[2]).toBeGreaterThan(0);
+    expect(stats.callHandlers.construct[2]).toBeGreaterThan(0);
+    expect(await page.evaluate(() => globalThis.__sahDefense.snapshot().response)).toBe('report');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,8 +1,12 @@
-# WebVM · 0.13.0
+# WebVM · 0.14.0
 
-WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.13.0 为 `max` 接入同步执行实例池和运行时指令合并，并修复闭包的函数信息、异步微任务顺序和属性访问异常。[实测记录](docs/verification.md)包括 8 个函数的原生行为对照和实际执行路径。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.14.0 修复了方法读取顺序、字符串自增和 BigInt 自增自减。固定样本中，38 组输入与原生结果一致，17 个函数中 9 个嵌套执行、5 个单层执行、3 个保留原生代码。[实测记录](docs/verification.md)列出了每个未进入嵌套执行的函数及原因。
 
 [配置与集成](docs/configuration.md) · [字段索引](docs/options.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
+
+## 从 0.13 升级
+
+`max` 根据实参数量选择调用路径，`__sah.executionStats().callHandlers` 分别记录普通函数、方法和构造器的调用次数。浏览器诊断默认使用 `report`，只记录事件，优先于各检查的响应设置。旧的全局响应值会产生迁移提示。请[检查有效配置](docs/configuration.md#迁移到-0140)，并同时更新构建产物与运行时。
 
 ## 从 0.12 升级
 
@@ -99,7 +103,7 @@ WebVM 在同级临时目录准备产物。已有输出目录中的无关文件�
 从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.13.0.tgz
+npm install --save-dev /path/to/webvm-0.14.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```
@@ -108,7 +112,7 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 122 个现行字段、64 个旧字段的迁移信息、五档预设与三套翻译 |
+| [配置目录](root/sahanaz1337/) | 124 个现行字段、62 个旧字段的迁移信息、五档预设与三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |

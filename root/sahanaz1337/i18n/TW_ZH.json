@@ -36,7 +36,7 @@
     "vm.isa.opcodeRandomization": "隨機 opcode 對映",
     "vm.isa.enginePoolSize": "同一直譯器可重複使用的執行個體數",
     "vm.isa.metamorphic": "變形引擎",
-    "vm.isa.handlerVariants": "handler 變體數",
+    "vm.isa.handlerVariants": "依參數個數區分的函式呼叫路徑數",
     "vm.isa.handlerDecoys": "誘餌 handler",
     "vm.isa.threadedDispatch": "線索化分發",
     "vm.isa.keyedDispatch": "IP 鍵控分發",
@@ -149,7 +149,7 @@
     "detectors.items.stackCheck": "呼叫堆疊校驗",
     "defense": "分層防禦",
     "defense.enabled": "啟用分層防禦總開關",
-    "defense.response": "預設回應策略",
+    "defense.response": "全域診斷方式",
     "defense.vmSelfDefense.integrity.enabled": "程式碼完整性驗證",
     "defense.vmSelfDefense.hookDetection.enabled": "函式鉤子偵測",
     "defense.vmSelfDefense.proxyTraps.enabled": "代理與攔截陷阱",
@@ -277,6 +277,11 @@
       "challenge": "挑戰",
       "decoy": "誘餌",
       "deny": "拒絕"
+    },
+    "defense.response": {
+      "perCheck": "沿用各項設定",
+      "report": "僅記錄診斷，保留計算結果",
+      "warn": "記錄診斷並在本機主控台提示，保留計算結果"
     },
     "runtime.requestBudget": {
       "session": "工作階段級",

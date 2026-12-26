@@ -172,6 +172,7 @@ function render(build, output, options) {
     const defenseCfg = config.defense || null;
     const execution = {
       enginePoolSize: config.vm.isa.enginePoolSize,
+      handlerVariants: config.vm.isa.handlerVariants,
       superOps: config.vm.isa.superOps
     };
     const poly = config.shell && config.shell.loaderStub && config.shell.loaderStub.polymorphicPerBuild;

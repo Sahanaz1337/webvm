@@ -78,6 +78,13 @@ const MINI_SRC = `function sahMiniVM(code, K, args) {
     else if (op === 16) { b = stack.pop(); a = stack.pop(); stack.push(a !== b); }
     else if (op === 17) { stack.push(!stack.pop()); }
     else if (op === 18) { stack.push(-stack.pop()); }
+    else if (op === 19) {
+      var current = slots[a];
+      var previous;
+      if (b & 1) { previous = current++; } else { previous = current--; }
+      slots[a] = current;
+      stack.push((b & 2) ? current : previous);
+    }
     else if (op === 20) { pc = a; }
     else if (op === 21) { if (!stack.pop()) { pc = a; } }
     else if (op === 22) { if (stack.pop()) { pc = a; } }
@@ -201,12 +208,8 @@ class MiniEmitter {
       case 'UpdateExpression': {
         if (e.argument.type !== 'Identifier' || !this.slots.has(e.argument.name)) fail('mini update');
         const sl = this.slots.get(e.argument.name);
-        // Convert once before the update (including numeric strings) and
-        // preserve the appropriate value for postfix versus prefix expressions.
-        this.e(2, sl); this.e(18); this.e(18); this.e(3, sl);
-        if (!e.prefix) this.e(2, sl);
-        this.e(2, sl); this.e(1, this.k(1)); this.e(e.operator === '++' ? 4 : 5); this.e(3, sl);
-        if (e.prefix) this.e(2, sl);
+        // A numeric update performs ToNumeric exactly once, preserving BigInt.
+        this.e(19, sl, (e.operator === '++' ? 1 : 0) | (e.prefix ? 2 : 0));
         break;
       }
       case 'AssignmentExpression': {
@@ -764,27 +767,12 @@ class Emitter {
       case 'UpdateExpression': {
         if (node.argument.type !== 'Identifier') fail('update non-identifier');
         const name = node.argument.name;
-        const delta = node.operator === '++' ? OPS.ADD : OPS.SUB;
-        const one = this.addConst(1);
-        if (this.slots.has(name)) {
-          const slot = this.slots.get(name);
-          if (node.prefix) {
-            this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.PUSH_K, one); this.op(delta);
-            this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot);
-          } else {
-            this.op(OPS.LOAD_LOCAL, slot); this.op(OPS.DUP); this.op(OPS.PUSH_K, one);
-            this.op(delta); this.op(OPS.DUP); this.op(OPS.STORE_LOCAL, slot); this.op(OPS.POP);
-          }
-        } else if (!this.globalNames.has(name)) {
-          const u = this.ensureUp(name);
-          if (node.prefix) {
-            this.op(OPS.UPVAL_LOAD, u); this.op(OPS.PUSH_K, one); this.op(delta);
-            this.op(OPS.DUP); this.op(OPS.UPVAL_STORE, u);
-          } else {
-            this.op(OPS.UPVAL_LOAD, u); this.op(OPS.DUP); this.op(OPS.PUSH_K, one);
-            this.op(delta); this.op(OPS.DUP); this.op(OPS.UPVAL_STORE, u); this.op(OPS.POP);
-          }
-        } else fail('update global');
+        const local = this.slots.has(name);
+        if (!local && this.globalNames.has(name)) fail('update global');
+        const idx = local ? this.slots.get(name) : this.ensureUp(name);
+        this.op(local ? OPS.LOAD_LOCAL : OPS.UPVAL_LOAD, idx);
+        this.op(OPS.UPDATE_VALUE, (node.operator === '++' ? 1 : 0) | (node.prefix ? 2 : 0));
+        this.op(local ? OPS.STORE_LOCAL : OPS.UPVAL_STORE, idx);
         break;
       }
       case 'AssignmentExpression': {
@@ -837,14 +825,19 @@ class Emitter {
         for (const a of node.arguments) if (a.type === 'SpreadElement') fail('spread');
         if (node.callee.type === 'MemberExpression') {
           if (node.callee.optional) fail('optional member call');
+          // Resolve the property before evaluating any arguments. Keep both
+          // the original receiver and the selected callable across side effects.
           this.expr(node.callee.object);
-          if (node.callee.computed) this.expr(node.callee.property);
-          else {
+          this.op(OPS.DUP);
+          if (node.callee.computed) {
+            this.expr(node.callee.property);
+            this.op(OPS.GET_ELEM);
+          } else {
             if (node.callee.property.type !== 'Identifier') fail('member key');
-            this.op(OPS.PUSH_K, this.addConst(node.callee.property.name));
+            this.op(OPS.GET_PROP, this.addConst(node.callee.property.name));
           }
           for (const a of node.arguments) this.expr(a);
-          this.op(OPS.CALL_METHOD, node.arguments.length);
+          this.op(OPS.CALL_RECEIVER, node.arguments.length);
         } else if (node.callee.type === 'Super' || node.callee.type === 'Import') {
           fail('super/import call');
         } else {

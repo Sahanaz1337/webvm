@@ -36,7 +36,7 @@
     "vm.isa.opcodeRandomization": "Opcode randomization",
     "vm.isa.enginePoolSize": "Reusable execution instances per interpreter",
     "vm.isa.metamorphic": "Metamorphic engines",
-    "vm.isa.handlerVariants": "Handler variants",
+    "vm.isa.handlerVariants": "Function call paths by argument count",
     "vm.isa.handlerDecoys": "Decoy handlers",
     "vm.isa.threadedDispatch": "Threaded dispatch",
     "vm.isa.keyedDispatch": "Keyed dispatch",
@@ -149,7 +149,7 @@
     "detectors.items.stackCheck": "Stack check",
     "defense": "Layered Defense",
     "defense.enabled": "Enable layered defense",
-    "defense.response": "Default response policy",
+    "defense.response": "Global diagnostics mode",
     "defense.vmSelfDefense.integrity.enabled": "Code integrity verification",
     "defense.vmSelfDefense.integrity.mode": "Integrity failure response",
     "defense.vmSelfDefense.integrity.checkInterval": "Integrity check interval (ms)",
@@ -277,6 +277,11 @@
       "challenge": "Challenge",
       "decoy": "Decoy",
       "deny": "Deny"
+    },
+    "defense.response": {
+      "perCheck": "Use each check’s settings",
+      "report": "Record diagnostics and preserve results",
+      "warn": "Record diagnostics, warn in the local console and preserve results"
     },
     "runtime.requestBudget": {
       "session": "Session",

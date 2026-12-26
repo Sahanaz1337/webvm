@@ -36,7 +36,7 @@
     "vm.isa.opcodeRandomization": "随机 opcode 映射",
     "vm.isa.enginePoolSize": "同一解释器的可复用执行实例数",
     "vm.isa.metamorphic": "变形引擎",
-    "vm.isa.handlerVariants": "handler 变体数",
+    "vm.isa.handlerVariants": "按参数个数区分的函数调用路径数",
     "vm.isa.handlerDecoys": "诱饵 handler",
     "vm.isa.threadedDispatch": "线索化分发",
     "vm.isa.keyedDispatch": "IP 键控分发",
@@ -149,7 +149,7 @@
     "detectors.items.stackCheck": "调用栈校验",
     "defense": "分层防御",
     "defense.enabled": "启用分层防御总开关",
-    "defense.response": "默认响应策略",
+    "defense.response": "全局诊断方式",
     "defense.vmSelfDefense.integrity.enabled": "代码完整性验证",
     "defense.vmSelfDefense.integrity.mode": "完整性失败响应",
     "defense.vmSelfDefense.integrity.checkInterval": "完整性检查间隔(ms)",
@@ -277,6 +277,11 @@
       "challenge": "挑战",
       "decoy": "诱饵",
       "deny": "拒绝"
+    },
+    "defense.response": {
+      "perCheck": "沿用各项设置",
+      "report": "仅记录诊断，保留计算结果",
+      "warn": "记录诊断并在本地控制台提示，保留计算结果"
     },
     "runtime.requestBudget": {
       "session": "会话级",

@@ -45,7 +45,7 @@ test('each current field has a declared consumer, and every preset omits all ret
     const actual = flatten(resolved);
     for (const k of scopes.legacy) assert.equal(Object.hasOwn(actual, k), false, k);
   }
-  for (const k of ['vm.isa.metamorphic', 'vm.isa.handlerVariants',
+  for (const k of ['vm.isa.metamorphic', 'defense.vmSelfDefense.workflowDisruption.mode',
     'vm.isa.keyedDispatch', 'vm.isa.threadedDispatch',
     'vm.registers.indexXor', 'vm.registers.valueXor', 'shell.chunkEncryption.enabled',
     'shell.nestedVm.enabled', 'vm.nested.threshold', 'vm.bytecodeEncryption.enabled']) {
@@ -83,6 +83,49 @@ test('execution pool and instruction fusion are bounded build settings with max-
   assert.throws(() => resolveProjectConfig({ overrides: { [fusion]: 'false' } }), /superOps/);
 });
 
+test('only max selects eight call paths and global reporting by default', () => {
+  const paths = 'vm.isa.handlerVariants';
+  const response = 'defense.response';
+  const { build, browser } = optionScopes();
+  assert.ok(build.includes(paths));
+  assert.ok(browser.includes(response));
+  for (const [strength, preset] of Object.entries(presets)) {
+    const max = strength === 'max';
+    assert.equal(Object.hasOwn(preset, paths), max);
+    assert.equal(Object.hasOwn(preset, response), max);
+    const { resolved, diagnostics } = resolveProjectConfig({ ...full, strength });
+    assert.deepEqual(diagnostics, []);
+    assert.equal(resolved.vm.isa.handlerVariants, max ? 8 : 1);
+    assert.equal(resolved.defense.response, max ? 'report' : 'perCheck');
+  }
+  for (const count of [1, 3, 8]) {
+    const overrides = { [paths]: count, [response]: 'perCheck' };
+    const { resolved } = resolveProjectConfig({ strength: 'max', overrides });
+    assert.equal(resolved.vm.isa.handlerVariants, count);
+    assert.equal(resolved.defense.response, 'perCheck');
+  }
+  for (const value of [0, 9, 2.5, '4', false]) {
+    assert.throws(() => resolveProjectConfig({ overrides: { [paths]: value } }), /handlerVariants/);
+  }
+  assert.throws(() => resolveProjectConfig({ defense: { response: 'other' } }), /defense.response/);
+});
+
+test('old global diagnostic names report migration and preserve explicit overrides', () => {
+  const path = 'defense.response';
+  for (const response of ['decoy', 'disrupt', 'deny']) {
+    for (const config of [{ defense: { response } }, { overrides: { [path]: response } }]) {
+      const { resolved, diagnostics } = resolveProjectConfig(config);
+      assert.equal(resolved.defense.response, 'report');
+      assert.equal(resolved.overrides[path], 'report');
+      assert.deepEqual(diagnostics.map(d => [d.path, d.code]), [[path, 'alias']]);
+      assert.match(diagnostics[0].message, /report/);
+      assert.deepEqual(resolveProjectConfig(resolved), { resolved, diagnostics: [] });
+    }
+    const { resolved } = resolveProjectConfig({ defense: { response }, overrides: { [path]: 'warn' } });
+    assert.equal(resolved.defense.response, 'warn');
+  }
+});
+
 test('retired fields are marked in all editor schemas, not initialized as active defaults', () => {
   for (const locale of ['Eng', 'ZH_CN', 'TW_ZH']) {
     const schema = editorSchema(locale);
@@ -99,7 +142,7 @@ test('retired fields are marked in all editor schemas, not initialized as active
 test('unsupported settings are visible in every tool and strict builds leave output unchanged', t => {
   const opts = project(t, { 'index.js': 'function increment(x){return x+1}' }, {
     strength: 'max', vm: { isa: { threadedDispatch: true } },
-    overrides: { 'vm.isa.handlerVariants': 8, 'shell.chunkEncryption.enabled': true }
+    overrides: { 'vm.isa.keyedDispatch': true, 'shell.chunkEncryption.enabled': true }
   });
   const plan = planBuild(opts);
   assert.equal(plan.diagnostics.length, 3);
@@ -234,6 +277,7 @@ test('plan separates conditional options from effective values and file-based re
   const off = JSON.parse(run('plan', '--strength', 'off', '--json').stdout);
   assert.equal(off.inactive['vm.nested.enabled'], 'vm.enabled');
   assert.equal(off.inactive['vm.isa.enginePoolSize'], 'vm.enabled');
+  assert.equal(off.inactive['vm.isa.handlerVariants'], 'vm.enabled');
   assert.equal(off.inactive['vm.isa.superOps'], 'vm.enabled');
   assert.equal(off.inactive['ast.stringArray.encoding'], 'ast.stringArray.enabled');
   assert.equal(off.inactive['shell.integrity.enabled'], 'shell.enabled');

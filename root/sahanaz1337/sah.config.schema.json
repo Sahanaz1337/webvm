@@ -247,8 +247,11 @@
     },
     {
       "path": "vm.isa.handlerVariants",
-      "type": "number",
-      "scope": "legacy"
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 8,
+      "scope": "build"
     },
     {
       "path": "vm.isa.handlerDecoys",
@@ -976,13 +979,18 @@
     {
       "path": "defense.response",
       "type": "enum",
+      "default": "perCheck",
       "enum": [
+        "perCheck",
         "report",
-        "decoy",
-        "disrupt",
-        "deny"
+        "warn"
       ],
-      "scope": "legacy"
+      "aliases": {
+        "decoy": "report",
+        "disrupt": "report",
+        "deny": "report"
+      },
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.integrity.enabled",

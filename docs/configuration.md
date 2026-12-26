@@ -47,7 +47,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 122 个现行字段和 64 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 124 个现行字段和 62 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -141,6 +141,21 @@ module.exports = {
 
 配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`failOnFallback`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
 
+## 迁移到 0.14.0
+
+运行 `sah-pack plan --strength max --json` 检查 `resolved`、`inactive` 和 `diagnostics`。构建后同步部署脚本与 `sah-runtime.js`，旧版运行时无法执行新增的[两条指令](isa.md#操作码表)。
+
+| 字段 | 基础值 | max | 生效范围 |
+| --- | --- | --- | --- |
+| `vm.isa.handlerVariants` | 1 | 8 | 按实参数量选择普通函数、方法及构造器的调用路径，范围 1 至 8 |
+| `defense.response` | `perCheck` | `report` | 浏览器诊断，可选 `perCheck`、`report`、`warn` |
+
+`handlerVariants` 设为 1 时，所有实参数量共用通用调用路径。设为 8 时，0 到 6 个实参各有一条专用路径，其他情况使用通用路径。选择仅由实参数量决定，各操作码没有随机处理器变体。0.10 完整模板中的 4 会覆盖 `max` 的 8。
+
+`__sah.executionStats().callHandlers` 提供 `plain`、`method` 和 `construct` 三个计数数组。下标 0 对应通用路径，下标 1 到 7 分别对应 0 到 6 个实参。数组长度等于本次构建使用的路径数。
+
+`perCheck` 沿用各检查自身的响应。`report` 只记录事件，`warn` 还会将每类事件的名字写入控制台一次。后两项覆盖单项响应，`inactive` 会列出受影响的设置。全局旧值 `decoy`、`disrupt`、`deny` 迁移为 `report` 并产生 `alias` 诊断，严格模式要求先更新配置。`defense.vmSelfDefense.workflowDisruption.mode` 仍为旧字段。可通过 `__sahDefense.snapshot().response` 确认页面使用的全局方式。
+
 ## 迁移到 0.13.0
 
 | 配置项 | 基础值 | max | 用途 |
@@ -173,7 +188,7 @@ module.exports = {
 
 ### 如何理解档位
 
-`vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，执行实例共用一套指令处理逻辑。多 handler 变体、变形、线程化分发和键控分发仍是旧字段。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
+`vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，执行实例共用一套指令处理逻辑。变形、线程化分发和键控分发仍是旧字段。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
 
 - `vm.nested.enabled` 允许尝试嵌套。内层仅支持有限的数值和控制流语法。异步、生成器、捕获外层绑定、访问对象成员等情况可转为单层，具体以报告为准。
 - `shell.enabled` 与 `shell.integrity.enabled` 共同决定是否生成文件清单。`shell.loaderStub.polymorphicPerBuild` 只添加随机构建注释。
