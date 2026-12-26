@@ -22,7 +22,7 @@
     THROW: 54, AWAIT: 55, LOAD_THIS: 56, PUSH_ARGUMENTS: 57,
     GET_GLOBAL: 58, CLOSURE: 59, UPVAL_LOAD: 60, UPVAL_STORE: 61,
     FOR_START: 62, FOR_STEP: 63,
-    JMP_IF_NOT_UNDEF: 64, REST_ARGS: 65, SLICE_FROM: 66, YIELD: 67, YIELD_STAR: 68, CALL_RECEIVER: 69, UPDATE_VALUE: 70
+    JMP_IF_NOT_UNDEF: 64, REST_ARGS: 65, SLICE_FROM: 66, YIELD: 67, YIELD_STAR: 68, CALL_RECEIVER: 69, UPDATE_VALUE: 70, POS: 71
   };
 
   var G = (typeof globalThis !== 'undefined') ? globalThis : root;
@@ -104,7 +104,7 @@
     function (a, b) { return a * b; },
     function (a, b) { return a / b; },
     function (a, b) { return a % b; },
-    function (a, b) { return Math.pow(a, b); },
+    function (a, b) { return a ** b; },
     function (a, b) { return a & b; },
     function (a, b) { return a | b; },
     function (a, b) { return a ^ b; },
@@ -149,7 +149,7 @@
       case OPS.MUL: return a * b;
       case OPS.DIV: return a / b;
       case OPS.MOD: return a % b;
-      case OPS.POW: return Math.pow(a, b);
+      case OPS.POW: return a ** b;
       case OPS.BIT_AND: return a & b;
       case OPS.BIT_OR: return a | b;
       case OPS.BIT_XOR: return a ^ b;
@@ -173,7 +173,7 @@
     if (op < OPS.LT) {
       if (op < OPS.BIT_AND) {
         if (op <= OPS.MUL) return op === OPS.ADD ? a + b : op === OPS.SUB ? a - b : a * b;
-        return op === OPS.DIV ? a / b : op === OPS.MOD ? a % b : Math.pow(a, b);
+        return op === OPS.DIV ? a / b : op === OPS.MOD ? a % b : a ** b;
       }
       if (op <= OPS.BIT_XOR) return op === OPS.BIT_AND ? a & b : op === OPS.BIT_OR ? a | b : a ^ b;
       return op === OPS.SHL ? a << b : op === OPS.SHR ? a >> b : a >>> b;
@@ -254,8 +254,13 @@
   var activeHandlers = new Array(variants);
   for (var hv = 0; hv < variants; hv++) activeHandlers[hv] = makeVariant(hv);
 
-  function createEngine() {
-    var programs = new WeakMap();
+  // Suspended calls cannot share stacks or locals. They can reuse the
+  // immutable program for a definition, even across concurrent invocations.
+  var suspendedPrograms = new WeakMap();
+  var suspendedStats = { decodedPrograms: 0, cacheHits: 0 };
+
+  function createEngine(sharedPrograms) {
+    var programs = sharedPrograms || new WeakMap();
     var engine = {
       busy: false, calls: 0, slots: [], stack: [],
       decodedPrograms: 0, cacheHits: 0, instructions: 0, fused: [0, 0, 0, 0],
@@ -338,6 +343,7 @@
     });
     return {
       nested: nested,
+      suspended: Object.assign({}, suspendedStats),
       enginePoolSize: engines.length, superOps: superOps, fusedPairs: fusedPairs,
       handlerVariants: variants,
       variantHits: variantHits.slice(),
@@ -379,6 +385,17 @@
     }
   }
 
+  function requireObject(value) {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+      throw new TypeError('Iterator must return an object');
+    }
+    return value;
+  }
+
+  function* enumerableKeys(value) {
+    for (var key in value) yield key;
+  }
+
   function* run(fn, args, thisArg, upcells, engine, program) {
     upcells = upcells || [];
     var code = program.code;
@@ -403,6 +420,26 @@
     function getCell(s) { if (!cellMap[s]) cellMap[s] = { v: slots[s] }; return cellMap[s]; }
     var pc = 0;
     var handlers = fn.handlers || [];
+    var regions = fn.iteratorRegions;
+
+    function closeIterators(at, target, throwing) {
+      for (var j = 0; j < regions.length; j++) {
+        var region = regions[j];
+        if (at < region.start || at >= region.end) continue;
+        if (target >= region.start && target < region.end) continue;
+        var record = readSlot(region.slot);
+        if (!record) continue;
+        // Mark closed before any user code can throw or reenter.
+        writeSlot(region.slot, undefined);
+        try {
+          var finish = record.iterator.return;
+          if (finish != null) requireObject(callWith(finish, record.iterator));
+        } catch (closeError) {
+          // A pending throw takes precedence over a failure during cleanup.
+          if (!throwing) throw closeError;
+        }
+      }
+    }
 
     function push(v) { stack[sp++] = v; }
     function pop() { return stack[--sp]; }
@@ -448,6 +485,7 @@
                 if (b === OPS.RET) {
                   fusedPairs++;
                   engine.fused[3]++;
+                  if (regions) closeIterators(pc - 1, -1, false);
                   return a;
                 }
               }
@@ -486,6 +524,7 @@
               // The following store consumes the new value, leaving the result.
               sp = vh.update(stack, sp, code[pc++]);
               break;
+            case OPS.POS: push(+pop()); break;
             case OPS.NEG:
             case OPS.NOT:
             case OPS.BIT_NOT:
@@ -493,7 +532,10 @@
             case OPS.VOID:
               sp = vh.unary(op, stack, sp);
               break;
-            case OPS.JMP: pc = code[pc]; break;
+            case OPS.JMP:
+              if (regions && code[pc] > pc) closeIterators(pc - 1, code[pc], false);
+              pc = code[pc];
+              break;
             case OPS.JMP_IF_FALSE: a = code[pc++]; if (!pop()) pc = a; break;
             case OPS.JMP_IF_TRUE: a = code[pc++]; if (pop()) pc = a; break;
             case OPS.JMP_IF_NULLISH: a = code[pc++]; if (stack[sp - 1] == null) pc = a; break;
@@ -513,7 +555,10 @@
               }
               push(invoke(op, fnv, obj, stack, start, n, fn.isMiniVm));
               break;
-            case OPS.RET: return pop();
+            case OPS.RET:
+              val = pop();
+              if (regions) closeIterators(pc - 1, -1, false);
+              return val;
             case OPS.GET_PROP:
               key = K[code[pc++]];
               sp = vh.getProp(stack, sp, key);
@@ -546,25 +591,31 @@
             case OPS.THROW: throw pop();
             case OPS.AWAIT:
               val = pop();
-              val = yield val; // suspend; driver resumes with resolved value
+              // AWAIT and YIELD are distinct suspension points for async generators.
+              val = yield fn.isGenerator ? { type: 'await', value: val } : val;
               push(val);
               break;
             case OPS.JMP_IF_NOT_UNDEF: a = code[pc++]; if (stack[sp - 1] !== undefined) pc = a; break;
             case OPS.REST_ARGS: push(Array.prototype.slice.call(args || [], code[pc++])); break;
             case OPS.SLICE_FROM: obj = pop(); push(Array.prototype.slice.call(obj || [], code[pc++])); break;
             case OPS.YIELD:
-              val = pop();
-              val = yield { __sahYield: val };
-              push(val);
-              break;
             case OPS.YIELD_STAR: {
-              obj = pop();
-              var it = obj[Symbol.iterator]();
-              var sent = undefined;
-              while (true) {
-                var step = it.next(sent);
-                if (step.done) { push(step.value); break; }
-                sent = yield { __sahYield: step.value };
+              // Native delegation forwards next/throw/return. A consumer's
+              // return exits without resuming the instruction or throwing.
+              var returning = true;
+              val = pop();
+              try {
+                if (fn.isAsync) {
+                  push(yield { type: op === OPS.YIELD ? 'yield' : 'delegate', value: val });
+                } else {
+                  push(op === OPS.YIELD ? yield val : yield* val);
+                }
+                returning = false;
+              } catch (sentError) {
+                returning = false;
+                throw sentError;
+              } finally {
+                if (returning && regions) closeIterators(pc - 1, -1, false);
               }
               break;
             }
@@ -590,16 +641,26 @@
             case OPS.FOR_START:
               var kind = code[pc++];
               obj = pop();
-              if (kind === 1) obj = Object.keys(obj);
-              push(obj[Symbol.iterator]());
+              var iterator = kind === 1 ? enumerableKeys(obj) : requireObject(obj[Symbol.iterator]());
+              push({ iterator: iterator, next: iterator.next });
               break;
             case OPS.FOR_STEP:
               var fslot = code[pc++];
               var vslot = code[pc++];
               var fit = readSlot(fslot);
-              var fres = fit.next();
-              if (fres.done) push(false);
-              else { writeSlot(vslot, fres.value); push(true); }
+              var fres = requireObject(callWith(fit.next, fit.iterator));
+              if (fres.done) {
+                writeSlot(fslot, undefined);
+                push(false);
+              } else {
+                val = fres.value;
+                var freshCells = fn.iterationCells && fn.iterationCells[fslot];
+                if (freshCells) {
+                  for (i = 0; i < freshCells.length; i++) cellMap[freshCells[i]] = { v: undefined };
+                }
+                writeSlot(vslot, val);
+                push(true);
+              }
               break;
             default:
               throw new Error('SAH: bad opcode ' + op + ' at pc ' + (pc - 1));
@@ -612,6 +673,7 @@
           var hh = handlers[hi];
           if (at >= hh.start && at < hh.end) { h = hh; break; }
         }
+        if (regions) closeIterators(at, h ? h.handler : -1, true);
         if (!h) throw e;
         sp = h.stack;
         stack.length = sp;
@@ -626,7 +688,26 @@
 
   function makeClosure(id, ucells) {
     var metadata = registry[id];
-    var closure = function () {
+    // Closures have no source wrapper. Match the async generator protocol
+    // emitted for top-level functions in asyncFunctionBody.
+    var closure = metadata && metadata.isGenerator && metadata.isAsync ? async function* () {
+      var it = exec(id, arguments, this, ucells);
+      var step = it.next();
+      try {
+        while (!step.done) {
+          var task = step.value, result;
+          try {
+            if (task.type === 'await') result = await task.value;
+            else if (task.type === 'yield') result = yield task.value;
+            else result = yield* task.value;
+          } catch (error) { step = it.throw(error); continue; }
+          step = it.next(result);
+        }
+        return step.value;
+      } finally {
+        if (!step.done) it.return();
+      }
+    } : function () {
       return exec(id, arguments, this, ucells);
     };
     // Preserve the descriptors of native functions, including arity before
@@ -638,25 +719,6 @@
       });
     }
     return closure;
-  }
-
-  // Drive VM inner generator with a JS generator to provide full iterator protocol (next/throw/return + yield*)
-  function* driveGenIterator(gen) {
-    var input;
-    var mode = 'next';
-    while (true) {
-      var r;
-      if (mode === 'throw') { mode = 'next'; r = gen.throw(input); }
-      else { r = gen.next(input); }
-      if (r.done) return r.value;
-      try {
-        input = yield r.value.__sahYield;
-        mode = 'next';
-      } catch (e) {
-        input = e;
-        mode = 'throw';
-      }
-    }
   }
 
   function readGlobal(key) {
@@ -799,11 +861,13 @@
     }
     // A suspended function owns an engine until its iterator is released.
     // It never occupies or mutates a pool entry while suspended.
-    var gen = createEngine().start(fn, args, thisArg, upcells);
+    var suspended = createEngine(suspendedPrograms);
+    var gen = suspended.start(fn, args, thisArg, upcells);
+    suspendedStats.decodedPrograms += suspended.decodedPrograms;
+    suspendedStats.cacheHits += suspended.cacheHits;
     if (fn.isGenerator) {
-      var it = driveGenIterator(gen);
       if (defense) defense.afterExec(t0);
-      return it;
+      return gen;
     }
     if (nativeAwait) return asyncSteps(gen, t0);
     return new Promise(function (resolve, reject) {

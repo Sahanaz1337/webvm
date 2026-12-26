@@ -200,3 +200,32 @@ for (const nested of [false, true]) {
     assert.equal(built.stats().busy, 0);
   });
 }
+
+test('suspended calls reuse programs while each invocation owns its state', async t => {
+  const { async: quote, sequence, stats } = build(t, { 'defense.enabled': false }, {
+    sequence: 'function* sequence(n) { const extra = yield n; return n + extra; }'
+  });
+  const completions = [];
+  const pending = Array.from({ length: 256 }, () =>
+    quote(new Promise(resolve => completions.push(resolve))));
+  const first = stats();
+  assert.deepEqual(first.suspended, { decodedPrograms: 1, cacheHits: 255 });
+  assert.equal(first.busy, 0);
+  first.suspended.cacheHits = -1;
+
+  const sequences = Array.from({ length: 256 }, (_, i) => sequence(i));
+  for (const [i, it] of sequences.entries()) assert.equal(it.next().value, i);
+  assert.deepEqual(stats().suspended, { decodedPrograms: 2, cacheHits: 510 });
+  for (let i = sequences.length - 1; i >= 0; i--) {
+    const step = sequences[i].next(i * 2);
+    assert.equal(step.done, true);
+    assert.equal(step.value, i * 3);
+    completions[i](i);
+  }
+  assert.deepEqual(await Promise.all(pending), pending.map((_, i) => i + 4));
+  const reason = new Error('rejection');
+  await assert.rejects(quote(Promise.reject(reason)), error => error === reason);
+  assert.equal(await quote(11), 15);
+  assert.deepEqual(stats().suspended, { decodedPrograms: 2, cacheHits: 512 });
+  assert.equal(stats().busy, 0);
+});

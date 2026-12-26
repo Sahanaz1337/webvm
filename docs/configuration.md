@@ -145,6 +145,8 @@ module.exports = {
 
 脚本和运行时需同时更新。`max` 的 8 个同步解释器引擎依次接收调用，各自维护执行栈、局部变量、解码缓存和运行统计。`__sah.executionStats().engines` 中的 `decodedPrograms`、`cacheHits` 和 `instructions` 可用于核对每个引擎实际处理过的程序与指令。超出池容量的重入调用、异步函数和生成器使用独立引擎。
 
+异步函数和生成器按函数定义共享已解码的程序。每次调用仍有独立的栈、参数和局部变量。`__sah.executionStats().suspended` 返回这类调用的程序解码次数 `decodedPrograms` 和缓存复用次数 `cacheHits`。多个嵌套函数可能使用同一个内层解释器程序。缓存以定义对象为弱键，载入新定义后重新解码。
+
 `coverage.functions` 给出构建路径，`__sah.executionStats().nested` 给出实际执行次数。`calls` 统计进入内层的调用，`steps` 统计读取的内层指令，`nativeScopeCalls` 统计回到原词法环境的次数。`nativeScope` 字段表示函数在构建时保留了以下操作。
 
 | 字段值 | 适用形式 | 交给宿主的操作 |

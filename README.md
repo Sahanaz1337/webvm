@@ -130,4 +130,7 @@ npx sah-pack plan --json
 npm --prefix integration ci --ignore-scripts
 npm run test:integration
 npm run bench -- --runs 7
+npm run bench:suspended -- --runs 7 --count 1000
 ```
+
+`bench:suspended` 分别测量异步函数和同步生成器。可加 `--baseline <原版本检出目录>` 对同一输入交替计时。详见[复现方法](docs/verification.md#异步函数与生成器基准测试)。

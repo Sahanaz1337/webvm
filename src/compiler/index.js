@@ -346,6 +346,8 @@ class Emitter {
     this.consts = [];
     this.constMap = new Map();
     this.handlers = [];
+    this.iteratorRegions = [];
+    this.iterationCells = {};
     this.loops = [];
     this.slots = new Map();
     this.slotCount = 0;
@@ -727,6 +729,8 @@ class Emitter {
         const start = this.here();
         this.op(OPS.FOR_STEP, itSlot, valSlot);
         const jEnd = this.emitJump(OPS.JMP_IF_FALSE);
+        // IteratorClose applies only after a successful IteratorStepValue.
+        const bodyStart = this.here();
         if (pattern) this.unpackPattern(pattern, valSlot);
         else if (storeSlot !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.STORE_LOCAL, storeSlot); }
         else if (storeUp !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.UPVAL_STORE, storeUp); }
@@ -738,6 +742,20 @@ class Emitter {
         const end = this.here();
         this.patch(jEnd, end);
         for (const p of ctx.breaks) this.patch(p, end);
+        // A captured let/const in the loop head has a fresh binding on each
+        // step. A var declaration or assignment keeps the existing binding.
+        if (node.left.type === 'VariableDeclaration' && node.left.kind !== 'var') {
+          const captured = [];
+          this.collectPatternNames(node.left.declarations[0].id, name => {
+            const slot = this.slots.get(name);
+            if (this.cellSlots.has(slot)) captured.push(slot);
+          });
+          if (captured.length) this.iterationCells[itSlot] = captured;
+        }
+        // Nested loops finish compiling first, giving inside-out close order.
+        if (node.type === 'ForOfStatement') {
+          this.iteratorRegions.push({ start: bodyStart, end, slot: itSlot });
+        }
         break;
       }
       case 'SwitchStatement': {
@@ -860,7 +878,7 @@ class Emitter {
       }
       case 'UnaryExpression': {
         if (node.operator === '-') { this.expr(node.argument); this.op(OPS.NEG); }
-        else if (node.operator === '+') { this.op(OPS.GET_GLOBAL, this.addConst('Number')); this.expr(node.argument); this.op(OPS.CALL, 1); }
+        else if (node.operator === '+') { this.expr(node.argument); this.op(OPS.POS); }
         else if (node.operator === '!') { this.expr(node.argument); this.op(OPS.NOT); }
         else if (node.operator === '~') { this.expr(node.argument); this.op(OPS.BIT_NOT); }
         else if (node.operator === 'void') { this.expr(node.argument); this.op(OPS.VOID); }
@@ -1130,6 +1148,8 @@ function buildMeta(em, id, opts) {
     code: []
   };
 
+  if (em.iteratorRegions.length) meta.iteratorRegions = em.iteratorRegions;
+  if (Object.keys(em.iterationCells).length) meta.iterationCells = em.iterationCells;
   if (em.parent) {
     const name = em.fnPath ? reportName(em.fnPath) : fnDisplayName(em.node);
     const boundary = em.node.params.findIndex(p => t.isAssignmentPattern(p) || t.isRestElement(p));
@@ -1286,6 +1306,32 @@ function reportName(p) {
 function asyncFunctionBody(em, call) {
   const uid = name => em.fnPath.scope.generateUidIdentifier(name).name;
   const it = uid('iterator'), step = uid('step'), value = uid('value'), error = uid('error');
+  if (em.node.generator) {
+    // Perform each suspension in the original async generator. An extra
+    // async iterator in between introduces observable microtask delays.
+    const task = uid('task');
+    const body = parser.parse(`async function* wrapper() {
+      const ${it} = begin();
+      let ${step} = ${it}.next();
+      try {
+        while (!${step}.done) {
+          const ${task} = ${step}.value;
+          let ${value};
+          try {
+            if (${task}.type === 'await') ${value} = await ${task}.value;
+            else if (${task}.type === 'yield') ${value} = yield ${task}.value;
+            else ${value} = yield* ${task}.value;
+          } catch (${error}) { ${step} = ${it}.throw(${error}); continue; }
+          ${step} = ${it}.next(${value});
+        }
+        return ${step}.value;
+      } finally {
+        if (!${step}.done) ${it}.return();
+      }
+    }`).program.body[0].body;
+    body.body[0].declarations[0].init = call;
+    return body;
+  }
   const body = parser.parse(`async function wrapper() {
     const ${it} = begin();
     let ${step} = ${it}.next();
@@ -1454,7 +1500,7 @@ function compileSource(source, opts = {}) {
     ]);
     if (em.scopePlan) execCall.arguments.push(t.booleanLiteral(false), em.scopePlan.callback);
     const originalBody = node.body;
-    node.body = node.async && !node.generator
+    node.body = node.async
       ? asyncFunctionBody(em, execCall)
       : t.blockStatement([
         t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)

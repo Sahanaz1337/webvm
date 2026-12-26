@@ -286,3 +286,65 @@ test('max / all original fixtures execute inner instructions and match native JS
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('numeric operators, suspended calls and iterator cleanup match native JS', async ({ page, context }) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'webvm-browser-operators-'));
+  try {
+    const input = path.join(root, 'dist');
+    const output = path.join(root, 'out');
+    mkdirSync(input);
+    writeFileSync(path.join(input, 'operations.js'), [
+      'function power(x, y) { return x ** y; }',
+      'function positive(x) { return +x; }',
+      'async function quote(p) { const x = await p; return x + 4; }',
+      'function* relay(xs) { return yield* xs; }',
+      'async function* prices(p) { const n = await p; yield n + 2; return yield* [n]; }',
+      'function take(xs) { for (const x of xs) return x; }',
+      'function collect(xs) { const out = []; for (const x of xs) out.push(function read(){return x;}); return out; }'
+    ].join('\n'));
+    const config = { strength: 'off', overrides: {
+      'vm.enabled': true, 'vm.coverage': 1, 'vm.scoreThreshold': 0,
+      'vm.nested.enabled': true, 'vm.isa.superOps': true, 'defense.enabled': false, 'detectors.mode': 'off'
+    } };
+    const summary = pack({ input, output, config, strict: true, failOnFallback: true });
+    expect(summary.virtualized).toBe(8);
+    async function observe(target, folder) {
+      await target.addScriptTag({ path: path.join(folder, 'operations.js') });
+      return target.evaluate(async () => {
+        const log = [];
+        function* items() {
+          try { yield 5; yield 10; }
+          finally { log.push('closed'); }
+        }
+        const it = globalThis.relay(items());
+        const steps = [it.next().value, it.return(8).value, globalThis.take(items())];
+        let error;
+        try { globalThis.positive(1n); } catch (e) { error = e.name; }
+        let finish;
+        const left = globalThis.quote(new Promise(resolve => { finish = resolve; }));
+        const right = await globalThis.quote(6);
+        finish(1);
+        const prices = globalThis.prices(Promise.resolve(7));
+        const sequence = [(await prices.next()).value, (await prices.next()).value, (await prices.next()).done];
+        return {
+          steps, log, error, sequence, amounts: [await left, right],
+          big: String(globalThis.power(3n, 4n)),
+          bindings: globalThis.collect([1, 2, 3]).map(read => read())
+        };
+      });
+    }
+    const native = await context.newPage();
+    const expected = await observe(native, input);
+    expect(expected).toEqual({
+      steps: [5, 8, 5], log: ['closed', 'closed'], error: 'TypeError',
+      amounts: [5, 10], big: '81', bindings: [1, 2, 3], sequence: [9, 7, true]
+    });
+    await page.addScriptTag({ path: path.join(output, 'sah-runtime.js') });
+    expect(await observe(page, output)).toEqual(expected);
+    const stats = await page.evaluate(() => globalThis.__sah.executionStats());
+    expect(stats.suspended).toEqual({ decodedPrograms: 3, cacheHits: 1 });
+    expect(stats.busy).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

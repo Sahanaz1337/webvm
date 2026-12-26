@@ -1,6 +1,36 @@
-# WebVM 0.15.0 实测记录
+# WebVM 实测记录
 
 [首页](../README.md) · [配置迁移](configuration.md#迁移到-0150) · [服务端接入](attestation.md) · [字段索引](options.md)
+
+## 异步函数与生成器基准测试
+
+在同一台机器上以 Node.js 24.24.0 对比 [PR 原提交 269fc9b](https://github.com/Sahanaz1337/webvm/commit/269fc9b6c96737985466c976f3bebc30cff83371) 和优化后的代码。每个版本先预热 100 次，再交替执行 7 轮，每轮 1,000 次调用，表中为每轮耗时中位数。脚本检查返回值总和，计时排除构建、预热、文件操作和结果核对。
+
+| 样本 | 原提交 | 优化后 |
+| --- | ---: | ---: |
+| 异步函数 `quote`，等待输入后加 4 | 552.451 ms | 33.888 ms |
+| 同步生成器 `sequence`，一次产出、一次返回 | 100.925 ms | 4.652 ms |
+
+两个样本均启用 VM，异步函数走嵌套路径，同步生成器走单层路径。测试关闭了 `defense` 和 `detectors`，只反映重复调用这两个短函数的执行开销。业务负载和 `max` 整体性能需要另测。
+
+从当前分支的仓库根目录执行以下命令，使用新的 `../webvm-base` 目录保存原提交。两个检出目录都需要安装锁文件指定的依赖。
+
+```sh
+git worktree add --detach ../webvm-base 269fc9b6c96737985466c976f3bebc30cff83371
+npm ci --ignore-scripts
+npm --prefix ../webvm-base ci --ignore-scripts
+npm run bench:suspended -- --baseline ../webvm-base --runs 7 --count 1000
+```
+
+以下测试另行验证数值转换、迭代器关闭、异步生成器的等待与委托、闭包和并发恢复。缓存测试创建 256 个异步调用和 256 个生成器，按逆序恢复，核对每次调用的结果。两个定义分别解码一次，共复用 510 次。
+
+```sh
+node --test test/numeric-operators.js test/iterator-lifecycle.js test/execution.js
+```
+
+## 当前分支兼容性复测
+
+在 Node.js 18.20.8、20.20.2、22.24.0 和 24.24.0 上各通过 287 项检查（66 项脚本测试和 221 项 Node 测试），另通过 22 项集成测试。下节固定样本仍有 17/17 个函数实际进入内层，38/38 组输入结果与原生一致。新增的生成器样本走单层 VM，单独统计。
 
 ## 0.15.0 的复核结果
 
