@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { resolveConfigObject } = require('../config/resolve');
+const { resolveProjectConfig } = require('../config/resolve');
 
 const reserved = ['sah-runtime.js', 'sah-guard.js', 'sah-manifest.json'];
 function scan(root) {
@@ -59,13 +59,16 @@ function scriptFilter({ includeScripts, excludeScripts }) {
 }
 
 function prepareBuild(opts) {
-  const config = resolveConfigObject(opts.config);
+  const { resolved: config, diagnostics } = resolveProjectConfig(opts.config);
   const input = requirePath(opts.input, 'input');
   const output = requirePath(opts.output, 'output');
   if (!fs.existsSync(input)) throw new Error('input directory not found: ' + input);
   if (opts.strict !== undefined && typeof opts.strict !== 'boolean') throw new TypeError('strict must be boolean');
   if (opts.maxBytes !== undefined && (!Number.isSafeInteger(opts.maxBytes) || opts.maxBytes < 0)) {
     throw new TypeError('maxBytes must be a non-negative integer');
+  }
+  if (opts.failOnFallback !== undefined && typeof opts.failOnFallback !== 'boolean') {
+    throw new TypeError('failOnFallback must be boolean');
   }
   const src = physicalPath(input);
   const dest = physicalPath(output);
@@ -95,7 +98,7 @@ function prepareBuild(opts) {
   for (const name of current.directories) {
     if (previous.files.has(name)) throw new Error('Directory would replace a file: ' + name);
   }
-  const warnings = [];
+  const warnings = diagnostics.map(item => item.message);
   for (const name of previous.files.keys()) {
     if (!written.has(name)) warnings.push('Pre-existing output left untouched: ' + name);
   }
@@ -118,7 +121,7 @@ function prepareBuild(opts) {
   if ((vmEnabled || astEnabled) && config.target.includeScripts.length && !entries.some(e => e.action === 'javascript')) {
     warnings.push('No JavaScript files selected. Check target.includeScripts and target.excludeScripts.');
   }
-  const plan = { preservedScripts, input, output, inPlace, files: entries.length, inputBytes, generated, entries, warnings };
+  const plan = { diagnostics, preservedScripts, input, output, inPlace, files: entries.length, inputBytes, generated, entries, warnings };
   return { plan, config, vmEnabled, guardEnabled, astEnabled, src, dest, exists, previous };
 }
 

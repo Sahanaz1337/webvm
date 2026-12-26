@@ -219,3 +219,30 @@ test('conflict keeps edits through cancel, another preview and failed reload unt
   await $('save').click();
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { input: 'on disk', locale: 'TW_ZH', output: 'build' });
 });
+
+test('legacy fields never appear as active controls and draft migration can be undone', async t => {
+  const original = {
+    strength: 'max',
+    vm: { isa: { enginePoolSize: 8, handlerDecoys: false } },
+    detectors: { mode: 'block' },
+    overrides: { 'vm.registers.valueXor': true, 'ast.stringArray.encoding': 'rc4', 'vm.coverage': 0.9 }
+  };
+  const page = await open(t, original);
+  const { byId: $, flush } = page;
+  assert.equal($('option-vm.isa.enginePoolSize'), undefined);
+  assert.equal($('legacy').hidden, false);
+  assert.equal($('legacyPaths').children.length, 4);
+  $('migrate').click();
+  await flush();
+  assert.equal($('legacy').hidden, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(page.file)), original);
+  $('undo').click();
+  assert.equal($('legacy').hidden, false);
+  $('migrate').click();
+  await flush();
+  await $('save').click();
+  assert.deepEqual(JSON.parse(fs.readFileSync(page.file)), {
+    strength: 'max', vm: { isa: { handlerDecoys: false } }, detectors: {},
+    overrides: { 'ast.stringArray.encoding': 'xor-base64', 'vm.coverage': 0.9, 'detectors.mode': 'score' }
+  });
+});

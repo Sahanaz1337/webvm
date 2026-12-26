@@ -8,7 +8,12 @@ const get = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
 const locales = ['ZH_CN', 'TW_ZH', 'Eng'];
 const strings = {
   title: ['构建配置', '建置設定', 'Build settings'],
-  hint: ['切换档位后，下方显示合并配置后的生效值。', '切換強度後，下方會顯示合併後的設定值。', 'Values below reflect the preset and your configuration.'],
+  hint: ['下方显示配置合并结果。实际函数覆盖见构建报告。', '下方顯示設定合併結果。實際函式涵蓋見建置報告。', 'Merged settings are shown below. See the build report for actual function coverage.'],
+  inactive: ['当前未启用，关联设置', '目前未啟用，關聯設定', 'Inactive, controlled by'],
+  legacyTitle: ['旧版配置', '舊版設定', 'Legacy settings'],
+  legacyHint: ['已停用的字段会被忽略，旧名称按现行名称解析。迁移仅修改草稿，保存前可以撤销。', '已停用的欄位會被忽略，舊名稱按現行名稱解析。遷移只修改草稿，儲存前可復原。', 'Retired fields are ignored. Old names are normalized. Migration edits your draft only and can be undone before saving.'],
+  legacyList: ['查看受影响的字段', '檢視受影響的欄位', 'View affected fields'],
+  migrate: ['清理旧字段并更新名称', '清理舊欄位並更新名稱', 'Remove retired fields and update names'],
   search: ['搜索名称或配置路径', '搜尋名稱或設定路徑', 'Search by name or path'],
   modified: ['仅看已修改', '只看已修改', 'Changes only'],
   save: ['保存配置', '儲存設定', 'Save settings'],
@@ -52,7 +57,7 @@ const strings = {
   overrides: ['显式覆盖', '明確覆寫', 'Overrides']
 };
 
-let state, draft, resolved, language, dictionary, active = 'project';
+let state, draft, resolved, inactive, language, dictionary, active = 'project';
 let busy = '', conflict = false, checking = false, previewError = null;
 let requestId = 0, localeId = 0, timer, lastSave = [];
 const rows = new Map();
@@ -247,6 +252,7 @@ function preview(delay, revertedPath) {
       const response = await request('/api/resolve', draft);
       if (id !== requestId) return;
       resolved = response.resolved;
+      inactive = response.inactive;
       checking = false;
       refresh(false, revertedPath);
     } catch (error) {
@@ -272,6 +278,7 @@ async function save() {
     state.strength = result.resolved.strength;
     state.i18n = dictionary;
     state.resolved = resolved = result.resolved;
+    state.inactive = inactive = result.inactive;
     notice(null);
     $('modified').checked = false;
     refresh(true);
@@ -294,6 +301,7 @@ function restore(snapshot) {
   state = snapshot;
   draft = copy(state.cfg);
   resolved = state.resolved;
+  inactive = state.inactive;
   dictionary = state.i18n;
   language = resolved.locale;
   invalid.clear();
@@ -369,6 +377,7 @@ function createField(option) {
   const reset = element('button', name);
   reset.onclick = () => revert(path);
   element('code', description).textContent = path;
+  const scope = element('small', description, 'scope');
   const control = element('div', root, 'control');
   const tag = type === 'enum' ? 'select' : ['array', 'object'].includes(type) ? 'textarea' : 'input';
   const input = element(tag, control);
@@ -386,7 +395,7 @@ function createField(option) {
   const error = element('small', control);
   error.id = 'error-' + path;
   input.setAttribute('aria-describedby', error.id);
-  const row = { group, root, caption, reset, option, input, error };
+  const row = { group, root, caption, reset, option, input, error, scope };
   rows.set(path, row);
   input.oninput = () => edit(row);
 }
@@ -468,10 +477,46 @@ function filter() {
   $('empty').hidden = groups.get(active).size > 0;
 }
 
+// Inspect raw values rather than the merged configuration. Changing the
+// preset must not pin its other values in the user's project file.
+function migrations() {
+  const items = [];
+  for (const { path, scope, aliases } of state.schema.options) {
+    if (scope !== 'legacy' && !aliases) continue;
+    for (const explicit of [false, true]) {
+      const value = explicit ? draft.overrides?.[path] : get(draft, path);
+      if (value === undefined) continue;
+      if (scope === 'legacy' || has(aliases, value)) items.push({ path, explicit, next: aliases?.[value] });
+    }
+  }
+  return items;
+}
+
+function migrate() {
+  if ($('migrate').disabled) return;
+  for (const { path, explicit, next } of migrations()) {
+    if (explicit) override(path, next);
+    else if (next !== undefined && Object.values(state.profiles).some(profile => has(profile, path))) {
+      set(draft, path, undefined);
+      if (!has(draft.overrides, path)) override(path, next);
+    } else set(draft, path, next);
+  }
+  preview(0);
+}
+
 function updateStatus() {
   const edits = pendingChanges();
   const pending = edits.length > 0;
   const blocked = invalid.size > 0 || !!previewError;
+  const items = migrations();
+  $('legacy').hidden = !items.length;
+  $('migrate').disabled = !!busy || checking || blocked;
+  $('legacyCount').textContent = t('legacyList') + ' (' + items.length + ')';
+  $('legacyPaths').replaceChildren();
+  for (const { path, explicit, next } of items) {
+    element('li', $('legacyPaths')).textContent = (explicit ? 'overrides.' : '') + path +
+      ' · ' + (next ?? dictionary.scope.legacy);
+  }
   $('app').inert = !!busy;
   $('locale').disabled = !!busy;
   $('save').disabled = !pending || blocked || !!busy || checking || conflict;
@@ -497,7 +542,8 @@ function updateStatus() {
 }
 
 function refresh(force = false, revertedPath) {
-  for (const [path, { input, option }] of rows) {
+  for (const [path, { input, option, scope }] of rows) {
+    scope.textContent = inactive[path] ? t('inactive') + ' · ' + inactive[path] : dictionary.scope[option.scope];
     const editing = document.activeElement === input && ['number', 'text', 'textarea'].includes(input.type);
     if (invalid.has(path) || (!force && path !== revertedPath && editing)) continue;
     const value = path === 'overrides' ? draft.overrides || {} : get(resolved, path);
@@ -513,6 +559,7 @@ async function boot() {
   $('file').textContent = state.path;
   createGroup('all');
   for (const option of state.schema.options) {
+    if (option.scope === 'legacy') continue;
     if (option.path === 'strength') {
       for (const value of option.enum) {
         const button = element('button', $('strength'));
@@ -530,6 +577,7 @@ async function boot() {
   };
   $('locale').onchange = changeLocale;
   $('save').onclick = save;
+  $('migrate').onclick = migrate;
   $('review').onclick = () => {
     const button = $('review');
     button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));

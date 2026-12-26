@@ -1,6 +1,6 @@
 'use strict';
 
-const { assertConfig } = require('./validate');
+const { assertConfig, options } = require('./validate');
 const full = require('../../root/sahanaz1337/sah.config.full.json');
 const { presets: profiles } = require('../../root/sahanaz1337/sah.profiles.json');
 
@@ -32,27 +32,48 @@ function setPath(obj, dotted, value) {
  *   full defaults -> strength preset -> user fields that differ from full defaults -> overrides (dot paths)
  * Explicit `overrides` always win. Values explicitly changed in the file win over preset.
  */
-function resolveConfigObject(userCfg = {}, opts = {}) {
+function resolveProjectConfig(userCfg = {}, opts = {}) {
   assertConfig(userCfg);
   if (opts.strength !== undefined) assertConfig({ strength: opts.strength });
   const strength = opts.strength ?? userCfg.strength ?? full.strength;
   const preset = profiles[strength];
   const base = clone(full);
+  const diagnostics = [];
+  function apply(path, value, explicit) {
+    const field = options.get(path);
+    const source = explicit ? 'overrides.' + path : path;
+    if (field.scope === 'legacy') {
+      diagnostics.push({ path, code: 'ignored', message: source + ': legacy setting ignored' });
+      return;
+    }
+    const alias = field.aliases && Object.hasOwn(field.aliases, value) ? field.aliases[value] : undefined;
+    if (alias) {
+      diagnostics.push({ path, code: 'alias', message: source + ': legacy name normalized to ' + alias });
+      value = alias;
+    }
+    // A legacy non-default may normalize to a default that a preset replaces.
+    // Retain that choice across a second resolution and later preset changes.
+    const pin = alias && Object.values(profiles).some(profile => Object.hasOwn(profile, path));
+    if (explicit || pin) base.overrides[path] = clone(value);
+    if (explicit || pin || JSON.stringify(value) !== JSON.stringify(fullFlat[path])) setPath(base, path, clone(value));
+  }
 
   // apply preset flat overrides (dotted keys)
-  for (const [k, v] of Object.entries(preset)) setPath(base, k, clone(v));
+  for (const [k, v] of Object.entries(preset)) {
+    if (!options.has(k) || options.get(k).scope === 'legacy') throw new Error('Unsupported preset option: ' + k);
+    setPath(base, k, clone(v));
+  }
 
   // user fields differing from full template
   const fullFlat = flatten(full);
   const { overrides = {}, ...fields } = userCfg;
   const userFlat = flatten(fields);
   for (const [p, v] of Object.entries(userFlat)) {
-    if (p === 'strength' || isObj(v)) continue;
-    if (JSON.stringify(v) !== JSON.stringify(fullFlat[p])) setPath(base, p, clone(v));
+    if (p === 'strength' || p === '$schema' || isObj(v)) continue;
+    apply(p, v, false);
   }
   // explicit overrides map always wins
-  base.overrides = clone(overrides);
-  for (const [k, v] of Object.entries(overrides)) setPath(base, k, clone(v));
+  for (const [k, v] of Object.entries(overrides)) apply(k, v, true);
 
   base.strength = strength;
 
@@ -64,13 +85,51 @@ function resolveConfigObject(userCfg = {}, opts = {}) {
     if (base.vm && base.vm.antiDebugTiming && base.vm.antiDebugTiming.enabled === true) {
       base.defense.virtualDebug.breakpointNeutralization.enabled = true;
     }
-    if (base.protocol && base.protocol.fingerprintHeader) {
-      base.defense.virtualDebug.fingerprint.headerName = base.protocol.fingerprintHeader.name || 'X-SA-Fp';
-      if (base.protocol.fingerprintHeader.enabled === false) base.defense.virtualDebug.fingerprint.enabled = false;
-    }
   }
   assertConfig(base);
-  return base;
+  return { resolved: base, diagnostics };
+}
+
+function resolveConfigObject(userCfg, opts) {
+  return resolveProjectConfig(userCfg, opts).resolved;
+}
+
+function optionScopes() {
+  const result = {};
+  for (const { path, scope } of options.values()) (result[scope] ??= []).push(path);
+  return result;
+}
+
+// Only list gates known from configuration. Source-dependent outcomes belong
+// to the actual build report, never the preview.
+function inactiveOptions(cfg) {
+  const inactive = {};
+  const strict = cfg.defense.enabled && cfg.defense.virtualDebug.antiLLM.enabled &&
+    cfg.defense.virtualDebug.antiLLM.requireRuntimeProof;
+  for (const { path, scope } of options.values()) {
+    if (scope === 'legacy') continue;
+    if (!cfg.vm.enabled && (
+      (path.startsWith('vm.') && path !== 'vm.enabled') ||
+      path.startsWith('shell.loaderStub.') || path === 'defense.virtualDebug.decoyBytecode.enabled'
+    )) inactive[path] = 'vm.enabled';
+    if (cfg.detectors.mode === 'off' && path.startsWith('detectors.items.') && path.endsWith('.enabled')) {
+      inactive[path] = 'detectors.mode';
+    }
+    const group = path.split('.')[1];
+    if (path.startsWith('ast.') && !path.endsWith('.enabled') && !cfg.ast[group].enabled) {
+      inactive[path] = 'ast.' + group + '.enabled';
+    }
+  }
+  if (!cfg.shell.enabled) inactive['shell.integrity.enabled'] = 'shell.enabled';
+  if (cfg.vm.enabled && cfg.vm.include.length) {
+    inactive['vm.coverage'] = inactive['vm.scoreThreshold'] = 'vm.include';
+  }
+  if (!cfg.protocol.fingerprintHeader.enabled) {
+    inactive['protocol.fingerprintHeader.name'] = 'protocol.fingerprintHeader.enabled';
+    inactive['protocol.token.bind.fingerprint'] = 'protocol.fingerprintHeader.enabled';
+  }
+  if (strict) inactive['protocol.pow.baseDifficulty'] = 'defense.virtualDebug.antiLLM.requireRuntimeProof';
+  return inactive;
 }
 
 function detectorConfigMaps(cfg) {
@@ -83,4 +142,4 @@ function detectorConfigMaps(cfg) {
   return { enabledMap, weights };
 }
 
-module.exports = { resolveConfigObject, detectorConfigMaps, flatten, setPath };
+module.exports = { resolveConfigObject, resolveProjectConfig, optionScopes, inactiveOptions, detectorConfigMaps, flatten, setPath };

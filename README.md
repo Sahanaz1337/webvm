@@ -1,8 +1,14 @@
-# WebVM · 0.10.0
+# WebVM · 0.11.0
 
-WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.10.0 支持按文件选择业务脚本、独立目录发布，以及多入口页面和动态分块。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.11.0 增加配置迁移、逐函数转换报告和发布前的回退检查。
 
-[配置与集成](docs/configuration.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
+[配置与集成](docs/configuration.md) · [字段索引](docs/options.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
+
+## 从 0.10 升级
+
+先运行 `node bin/sah-pack.js validate --json`。74 个旧字段已从默认模板和五档预设移除。面板可以批量整理旧配置并预览差异。非空 `buildSecret` 会被拒绝。[Node 服务端示例](docs/attestation.md)的严格模式需要宿主服务签发单次票据，旧客户端只提交 `r` 时会收到拒绝响应。
+
+`max` 选择全部符合筛选规则的根候选函数。实际转换情况由源码决定。`build --json` 中的 `coverage` 列出嵌套、单层、原生回退和策略跳过。直接 `eval` 与 `with` 涉及动态作用域，整份脚本按原字节保留。调用处展开参数仍走原生执行路径。详见[迁移与兼容性](docs/configuration.md#迁移到-0110)。
 
 ## 从仓库运行
 
@@ -68,7 +74,8 @@ node bin/sah-pack.js verify --dir dist-protected --strict --json
 
 | 需要确认的内容 | 入口 |
 | --- | --- |
-| 哪些字段最终生效 | `plan --json` 显示档位、覆盖值和路径 |
+| 哪些字段可用 | `plan --json` 显示用途、条件限制、旧字段与合并值 |
+| 哪些函数保留原生执行 | `build --json` 查看原因，`--fail-on-fallback` 可在发布前终止 |
 | 哪些文件会被处理 | `build --dry-run --json` 列出文件、动作、输入字节数和旧文件警告 |
 | 产物是否符合要求 | `build --strict` 在写入目标前检查构建警告，`--max-bytes` 检查产物体积 |
 | 交付后哪些文件变化 | `verify` 列出缺失、内容变化和额外文件。`--strict` 将额外文件也计为失败 |
@@ -86,7 +93,7 @@ WebVM 在同级临时目录准备产物。已有输出目录中的无关文件�
 从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.10.0.tgz
+npm install --save-dev /path/to/webvm-0.11.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```
@@ -95,7 +102,7 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 186 项配置、五档预设、三套翻译 |
+| [配置目录](root/sahanaz1337/) | 112 个现行字段、74 个旧字段的迁移信息、五档预设与三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |

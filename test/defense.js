@@ -189,7 +189,7 @@ function loadCompiled(sb, src, opts = {}) {
     assert.strictEqual(sb.secret(3), 34, 'real code still exact');
   });
 
-  await t('10. anti-LLM: static-only attestation rejected, live runtime proof accepted', () => {
+  await t('10. client telemetry is distinct from one-use server authorization', () => {
     const sb = makeSandbox({ enabled: true });
     const cfg = resolveConfigObject({});
     const g = srv.createGuardFromConfig(cfg, { powDifficulty: 8 });
@@ -199,24 +199,29 @@ function loadCompiled(sb, src, opts = {}) {
     });
     const live = client.buildAttestHeader();
     const parsed = srv.decodeAttestFull(live);
-    assert(parsed.r && parsed.r.length >= 16, 'live proof generated: ' + parsed.r);
+    assert(parsed.r && parsed.r.length >= 16, 'runtime signal generated: ' + parsed.r);
     assert(parsed.fph === sb.__sahDefense.fingerprint(), 'fingerprint bound into attest');
 
-    const ok = g.handle({ method: 'GET', path: '/api', headers: { 'X-SA-Attest': live, 'X-SA-Fp': parsed.fph } });
+    const request = { method: 'GET', path: '/api', scope: 'test-account' };
+    const headers = { 'X-SA-Attest': live, 'X-SA-Fp': parsed.fph };
+    assert.strictEqual(g.handle({ ...request, headers }).status, 403);
+    const ticket = g.issueRuntimeTicket({ ...request, attestHeader: live });
+    const ok = g.handle({ ...request, headers: { ...headers, 'X-SA-Ticket': ticket } });
     assert.strictEqual(ok.status, 200, JSON.stringify(ok));
 
-    // LLM reading static files cannot forge a fresh runtime proof
+    // The compatibility check only validates the signal format and time.
+    const signals = srv.createGuardFromConfig(cfg, { requireRuntimeProof: false, requireRuntimeSignal: true });
     const staticOnly = srv.decodeAttestFull(live);
     delete staticOnly.r;
     const fake = Buffer.from(JSON.stringify(staticOnly)).toString('base64url');
-    const denied = g.handle({ method: 'GET', path: '/api', headers: { 'X-SA-Attest': fake, 'X-SA-Fp': parsed.fph } });
+    const denied = signals.handle({ method: 'GET', path: '/api', headers: { 'X-SA-Attest': fake, 'X-SA-Fp': parsed.fph } });
     assert.strictEqual(denied.status, 403);
     assert.strictEqual(denied.body.error, 'runtime_proof_required');
 
     // Stale timestamp rejected
     const stale = Object.assign({}, srv.decodeAttestFull(live), { t: Date.now() - 3600000 });
     const staleHdr = Buffer.from(JSON.stringify(stale)).toString('base64url');
-    assert.strictEqual(g.handle({ method: 'GET', path: '/api', headers: { 'X-SA-Attest': staleHdr, 'X-SA-Fp': parsed.fph } }).status, 403);
+    assert.strictEqual(signals.handle({ method: 'GET', path: '/api', headers: { 'X-SA-Attest': staleHdr, 'X-SA-Fp': parsed.fph } }).status, 403);
   });
 
   await t('11. packed bundle wires defense config, runtime, guard and manifest', () => {

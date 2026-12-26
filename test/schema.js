@@ -38,7 +38,10 @@ for (const locale of locales) {
       assert.ok(node.description.includes(dictionary.options[path]), path);
       assert.equal(node.type, type === 'enum' ? 'string' : type, path);
       assert.deepEqual(node.default, option.default, path);
-      assert.deepEqual(node.enum, option.enum, path);
+      const aliases = Object.keys(option.aliases || {});
+      assert.deepEqual(node.enum, option.enum && [...option.enum, ...aliases], path);
+      assert.deepEqual(node['x-webvm-aliases'], option.aliases, path);
+      for (const old of aliases) assert.ok(node.description.includes(old + ' → ' + option.aliases[old]));
       assert.equal(node.minimum, min ?? (type === 'integer' ? Number.MIN_SAFE_INTEGER : undefined), path);
       assert.equal(node.maximum, max ?? (type === 'integer' ? Number.MAX_SAFE_INTEGER : undefined), path);
       if (type === 'array') {

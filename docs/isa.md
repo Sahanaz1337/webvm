@@ -2,7 +2,7 @@
 
 [构建流程](architecture.md) · [编译器](../src/compiler/index.js) · [运行时](../src/runtime/sah-runtime.js)
 
-本表依据 WebVM 0.9.0 的 `OPS` 定义，列出 0 至 68 共 69 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
+本表依据 WebVM 0.11.0 的 `OPS` 定义，列出 0 至 68 共 69 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
 
 ## 执行模型
 
@@ -84,4 +84,4 @@
 
 ## 语义与回退
 
-闭包和迭代见[闭包测试](https://github.com/Sahanaz1337/webvm/blob/main/test/closures.js)。生成器、默认值、解构和剩余参数见[生成器测试](https://github.com/Sahanaz1337/webvm/blob/main/test/generators.js)。编译器按函数判断语法支持情况，遇到未支持的构造时保留原生执行路径。是否继续执行 AST 处理由项目配置决定。
+闭包和迭代见[闭包测试](https://github.com/Sahanaz1337/webvm/blob/main/test/closures.js)。生成器、默认值、解构和剩余参数见[生成器测试](https://github.com/Sahanaz1337/webvm/blob/main/test/generators.js)。编译器按函数判断语法支持情况，遇到未支持的构造时保留原生执行路径。调用和构造中的展开参数保留原生执行，报告原因为 `spread`。直接 `eval` 和 `with` 会保留整份脚本并跳过 AST 重写，避免改动动态名称查找。其余函数的 AST 处理由项目配置决定。参见[函数统计](architecture.md#函数统计)。

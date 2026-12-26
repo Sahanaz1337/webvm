@@ -42,6 +42,8 @@ function render(build, output, options) {
   const htmlJobs = [];
   const summary = {
     files: plan.files, transformed: 0, virtualized: 0, skipped: [], manifest: Object.create(null),
+    coverage: { total: 0, nested: 0, single: 0, fallback: 0, skipped: 0, functions: [], dynamicScopeFiles: [] },
+    diagnostics: plan.diagnostics,
     generated: [], warnings: [...plan.warnings], inPlace: plan.inPlace,
     preservedScripts: plan.preservedScripts, inputBytes: plan.inputBytes, outputBytes: 0
   };
@@ -67,6 +69,7 @@ function render(build, output, options) {
     try {
       const code = fs.readFileSync(srcPath, 'utf8');
       let outCode = code;
+      let dynamicScope = false;
       if (vmEnabled) {
         const isa = config.vm.isa || {};
         const dbg = config.defense && config.defense.virtualDebug ? config.defense.virtualDebug : {};
@@ -88,6 +91,11 @@ function render(build, output, options) {
           }
         });
         nextId = res.nextId;
+        dynamicScope = res.dynamicScope;
+        for (const key of ['total', 'nested', 'single', 'fallback', 'skipped']) {
+          summary.coverage[key] += res.coverage[key];
+        }
+        for (const fn of res.coverage.functions) summary.coverage.functions.push({ file: relPosix, ...fn });
         if (res.count > 0) {
           for (const d of res.definitions) definitions.push(d);
           outCode = res.code;
@@ -96,6 +104,20 @@ function render(build, output, options) {
         } else summary.skipped.push(relPosix);
       } else summary.skipped.push(relPosix);
 
+      if (astEnabled && !vmEnabled) {
+        try { dynamicScope = require('../compiler').hasDynamicScope(code); }
+        catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          summary.warnings.push('AST transformation skipped: ' + relPosix);
+          fs.copyFileSync(srcPath, outPath);
+          continue;
+        }
+      }
+      if (dynamicScope) {
+        summary.coverage.dynamicScopeFiles.push(relPosix);
+        fs.copyFileSync(srcPath, outPath);
+        continue;
+      }
       if (astEnabled) {
         try {
           const { obfuscateAst } = require('../compiler/obfuscate');
@@ -118,6 +140,22 @@ function render(build, output, options) {
     } catch (cause) {
       throw new Error('Could not process ' + relPosix + ': ' + cause.message, { cause });
     }
+  }
+
+  const { coverage } = summary;
+  if (coverage.total !== coverage.nested + coverage.single + coverage.fallback + coverage.skipped ||
+      summary.virtualized !== coverage.nested + coverage.single) {
+    throw new Error('Inconsistent function coverage');
+  }
+  if (options.failOnFallback && (coverage.fallback || coverage.dynamicScopeFiles.length ||
+      summary.warnings.some(msg => msg.startsWith('AST transformation skipped:')))) {
+    const error = new Error('Native fallback detected before publication');
+    error.errors = [error.message, ...coverage.functions.filter(fn => fn.status === 'fallback')
+      .map(fn => fn.file + ':' + fn.line + ':' + fn.column + ' ' + fn.reason),
+      ...coverage.dynamicScopeFiles.map(file => file + ': dynamic scope'),
+      ...summary.warnings.filter(msg => msg.startsWith('AST transformation skipped:'))];
+    error.coverage = coverage;
+    throw error;
   }
 
   // runtime bundle only when needed
@@ -156,7 +194,8 @@ function render(build, output, options) {
     const guardSrc = fs.readFileSync(path.resolve(__dirname, '..', 'runtime', 'sah-guard.js'), 'utf8');
     const dm = detectorConfigMaps(config);
     const headerName = (config.protocol && config.protocol.attest && config.protocol.attest.header) || 'X-SA-Attest';
-    const fpHeader = (config.protocol && config.protocol.fingerprintHeader && config.protocol.fingerprintHeader.enabled !== false && config.protocol.fingerprintHeader.name) || 'X-SA-Fp';
+    const fp = config.protocol.fingerprintHeader;
+    const fpHeader = fp.enabled ? fp.name || 'X-SA-Fp' : false;
     const antiLLM = (config.defense && config.defense.virtualDebug && config.defense.virtualDebug.antiLLM) || {};
     const autoInit = `\n;(function(){if(typeof window==='undefined'||!window.__sahGuard)return;window.__SAH_GUARD__=window.__sahGuard.createClient(window,{enabledMap:${JSON.stringify(dm.enabledMap)},weights:${JSON.stringify(dm.weights)},headerName:${JSON.stringify(headerName)},fingerprintHeader:${JSON.stringify(fpHeader)},requireRuntimeProof:${antiLLM.enabled !== false},defenseConfig:${JSON.stringify(config.defense || null)}});window.__sahGuard.startSampling(window);window.__SAH_GUARD__.attach(window.fetch);})();`;
     summary.generated.push('sah-guard.js');

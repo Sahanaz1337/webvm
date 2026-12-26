@@ -5,20 +5,21 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { version } = require('../package.json');
 const { readProject, initProject } = require('../src/config/project');
-const { resolveConfigObject } = require('../src/config/resolve');
+const { resolveProjectConfig, optionScopes, inactiveOptions } = require('../src/config/resolve');
 const { schema } = require('../src/config/validate');
 
 const usage = `Sahanaz WebVM ${version}
 Usage: sah-pack <command> [--config file]
   init                         Create a project configuration without overwriting it
   schema [--locale ZH_CN|TW_ZH|Eng]  Print JSON Schema for editors
-  validate [--json]            Check project settings and preset
-  plan [--strength name] [--json]   Preview paths and effective settings
+  validate [--json] [--strict]            Check project settings and preset
+  plan [--strength name] [--json] [--strict]   Preview settings and their scope
   build [--strength name] [--json] [--strict] [--dry-run | --max-bytes N]
                                Preview files or pack them with an optional size limit
   verify [--dir path] [--strict] [--json]
                                Compare output files to sah-manifest.json
-  --strict                     Fail on build warnings or extra files during verification
+  --strict                     Fail on configuration/build warnings or extra files during verification
+  --fail-on-fallback           Stop a real build on syntax, dynamic scope or AST fallback
   ui [--port 7331]             Edit settings on 127.0.0.1
   --version                    Show package version`;
 
@@ -47,8 +48,9 @@ function main(args) {
   if (cmd === 'ui') options.port = { type: 'string' };
   if (['validate', 'plan', 'build', 'verify'].includes(cmd)) options.json = { type: 'boolean' };
   if (['plan', 'build'].includes(cmd)) options.strength = { type: 'string' };
-  if (cmd === 'build' || cmd === 'verify') options.strict = { type: 'boolean' };
+  if (['validate', 'plan', 'build', 'verify'].includes(cmd)) options.strict = { type: 'boolean' };
   if (cmd === 'build') {
+    options['fail-on-fallback'] = { type: 'boolean' };
     options['dry-run'] = { type: 'boolean' };
     options['max-bytes'] = { type: 'string' };
   }
@@ -58,6 +60,7 @@ function main(args) {
     if (values.config !== undefined) throw new Error('Choose either --dir or --config');
     return verify(values.dir, values);
   }
+  if (values['dry-run'] && values['fail-on-fallback']) throw new Error('--fail-on-fallback requires a real build');
   const limit = values['max-bytes'];
   if (limit !== undefined) {
     if (values['dry-run']) throw new Error('--max-bytes requires a real build, remove --dry-run');
@@ -77,12 +80,19 @@ function main(args) {
     });
   }
   const { cfg, revision } = readProject(file, values.config === undefined);
-  const resolved = resolveConfigObject(cfg, { strength: values.strength });
+  const { resolved, diagnostics } = resolveProjectConfig(cfg, { strength: values.strength });
+  const warnings = diagnostics.map(d => '  warning: ' + d.message);
+  const ok = !(values.strict && diagnostics.length);
+  if (!ok && (cmd === 'plan' || cmd === 'validate')) process.exitCode = 1;
   const source = revision === 'new' ? 'defaults' : file;
   const print = (data, message) => console.log(values.json ? JSON.stringify(data, null, 2) : message);
   const count = schema.options.length;
   if (cmd === 'validate') {
-    return print({ ok: true, source, count }, `OK: ${count} options valid (${source})`);
+    const scopes = optionScopes();
+    const current = count - scopes.legacy.length;
+    return print({ ok, source, count, current, diagnostics }, [
+      `${ok ? 'OK' : 'FAILED'}: ${current} current fields, ${scopes.legacy.length} legacy (${source})`, ...warnings
+    ].join('\n'));
   }
   const input = path.resolve(path.dirname(file), resolved.input);
   const output = path.resolve(path.dirname(file), resolved.output);
@@ -91,12 +101,15 @@ function main(args) {
   const plan = { source, input, output, strength };
   const header = `Sahanaz WebVM ${version} · ${cmd} (${strength})\n  config: ${source}\n  input:  ${input}\n  output: ${output}`;
   if (cmd === 'plan') {
-    const ast = Object.keys(resolved.ast).filter(k => resolved.ast[k].enabled);
-    return print({ ...plan, resolved }, [
-      header, '  target: ' + resolved.target.framework + '/' + resolved.target.mode,
-      '  VM: ' + (resolved.vm.enabled ? 'on' : 'off') + ', coverage=' + resolved.vm.coverage,
+    const inactive = inactiveOptions(resolved);
+    const ast = ['stringArray', 'identifierRenaming', 'controlFlowFlattening', 'deadCode'].filter(k => resolved.ast[k].enabled);
+    return print({ ...plan, resolved, ok, diagnostics, inactive, scopes: optionScopes() }, [
+      header, '  project metadata: ' + resolved.target.framework + '/' + resolved.target.mode,
+      '  VM: ' + (resolved.vm.enabled ? 'on' : 'off') + ', requested selection=' + resolved.vm.coverage,
       '  AST: ' + (ast.join(', ') || 'off'), '  detectors: ' + resolved.detectors.mode,
-      '  manifest: ' + (resolved.shell.enabled && resolved.shell.integrity.enabled ? 'on' : 'off')
+      '  manifest: ' + (resolved.shell.enabled && resolved.shell.integrity.enabled ? 'on' : 'off'),
+      '  inactive conditional settings: ' + Object.keys(inactive).length + ' (see --json)',
+      '  actual function coverage is reported after build', ...warnings
     ].join('\n'));
   }
   const { planBuild, pack } = require('../src/packer');
@@ -112,12 +125,17 @@ function main(args) {
       ...preview.warnings.map(w => '  warning: ' + w)
     ].join('\n'));
   }
+  opts.failOnFallback = values['fail-on-fallback'];
   if (limit !== undefined) opts.maxBytes = Number(limit);
   const summary = pack(opts);
+  const c = summary.coverage;
   print({ ...plan, ...summary, ok: true }, [
-    header, `  files: ${summary.files} (${summary.transformed} transformed)`,
+    header, `  files: ${summary.files} (${summary.transformed} VM-transformed)`,
     '  bytes: ' + summary.inputBytes + ' in, ' + summary.outputBytes + ' out (' + summary.durationMs + ' ms)',
     '  virtualized: ' + summary.virtualized, '  generated: ' + (summary.generated.join(', ') || 'none'),
+    `  functions: ${c.total} inspected, ${c.nested} nested, ${c.single} single, ${c.fallback} native, ${c.skipped} skipped`,
+    ...c.dynamicScopeFiles.map(file => '  dynamic scope, unchanged: ' + file),
+    ...c.functions.filter(fn => fn.status === 'fallback').map(fn => `  ${fn.file}:${fn.line}:${fn.column} ${fn.name} (${fn.reason})`),
     ...summary.warnings.map(w => '  warning: ' + w)
   ].join('\n'));
 }
@@ -125,8 +143,8 @@ function main(args) {
 function reportError(error) {
   const message = error.message || String(error);
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ ok: false, errors: error.errors || [message] }));
-  } else console.error('sah-pack: ' + message);
+    console.log(JSON.stringify({ ok: false, errors: error.errors || [message], coverage: error.coverage }));
+  } else console.error('sah-pack: ' + (error.errors || [message]).join('\n'));
   process.exitCode = 1;
 }
 try { main(process.argv.slice(2)); } catch (error) { reportError(error); }

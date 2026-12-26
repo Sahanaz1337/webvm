@@ -7,7 +7,8 @@
     {
       "path": "version",
       "type": "string",
-      "default": "1.0.0"
+      "default": "1.0.0",
+      "scope": "metadata"
     },
     {
       "path": "locale",
@@ -17,7 +18,8 @@
         "ZH_CN",
         "TW_ZH",
         "Eng"
-      ]
+      ],
+      "scope": "metadata"
     },
     {
       "path": "strength",
@@ -29,17 +31,20 @@
         "standard",
         "strong",
         "max"
-      ]
+      ],
+      "scope": "project"
     },
     {
       "path": "input",
       "type": "string",
-      "default": "dist"
+      "default": "dist",
+      "scope": "project"
     },
     {
       "path": "output",
       "type": "string",
-      "default": "dist-protected"
+      "default": "dist-protected",
+      "scope": "project"
     },
     {
       "path": "target.framework",
@@ -50,7 +55,8 @@
         "vue",
         "react",
         "vanilla"
-      ]
+      ],
+      "scope": "metadata"
     },
     {
       "path": "target.mode",
@@ -60,285 +66,312 @@
         "cli",
         "vite",
         "webpack"
-      ]
+      ],
+      "scope": "metadata"
     },
     {
       "path": "target.includeScripts",
       "type": "array",
-      "default": []
+      "default": [],
+      "scope": "build"
     },
     {
       "path": "target.excludeScripts",
       "type": "array",
-      "default": []
+      "default": [],
+      "scope": "build"
     },
     {
       "path": "shell.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "shell.chunkEncryption.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "shell.chunkEncryption.algorithm",
       "type": "enum",
-      "default": "blake3-xof",
       "enum": [
         "blake3-xof",
         "aes-256-gcm",
         "xor"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "shell.chunkEncryption.keyDerivation",
       "type": "enum",
-      "default": "payload-hash",
       "enum": [
         "payload-hash",
         "static"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "shell.chunkEncryption.segmentSize",
       "type": "number",
-      "default": 4096
+      "scope": "legacy"
     },
     {
       "path": "shell.chunkEncryption.rotatePerChunk",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "shell.loaderStub.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "shell.loaderStub.inline",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "scope": "build"
     },
     {
       "path": "shell.loaderStub.polymorphicPerBuild",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "shell.loaderStub.minify",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "shell.integrity.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "shell.integrity.mode",
       "type": "enum",
-      "default": "key-rebuild",
       "enum": [
         "key-rebuild",
         "checkpoint"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "shell.integrity.blockSize",
       "type": "number",
-      "default": 4096
+      "scope": "legacy"
     },
     {
       "path": "shell.nestedVm.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "shell.nestedVm.functions",
       "type": "array",
-      "default": []
+      "scope": "legacy"
     },
     {
       "path": "shell.csp.mode",
       "type": "enum",
-      "default": "auto",
       "enum": [
         "auto",
         "strict",
         "relaxed"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "vm.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "vm.coverage",
       "type": "number",
       "default": 1.0,
       "min": 0,
-      "max": 1
+      "max": 1,
+      "scope": "build"
     },
     {
       "path": "vm.scoreThreshold",
       "type": "number",
-      "default": 0
+      "default": 0,
+      "scope": "build"
     },
     {
       "path": "vm.include",
       "type": "array",
-      "default": []
+      "default": [],
+      "scope": "build"
     },
     {
       "path": "vm.exclude",
       "type": "array",
-      "default": []
+      "default": [],
+      "scope": "build"
     },
     {
       "path": "vm.nested.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "vm.nested.threshold",
       "type": "number",
-      "default": 80
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.opcodeRandomization",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "vm.isa.enginePoolSize",
       "type": "number",
-      "default": 4
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.metamorphic",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.handlerVariants",
       "type": "number",
-      "default": 4
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.handlerDecoys",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "vm.isa.threadedDispatch",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.keyedDispatch",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.isa.superOps",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "vm.registers.indexXor",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.registers.valueXor",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.bytecodeEncryption.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.bytecodeEncryption.algorithm",
       "type": "enum",
-      "default": "blake3-xof",
       "enum": [
         "blake3-xof",
         "aes-128-ctr"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "vm.bytecodeEncryption.segmentSize",
       "type": "number",
-      "default": 1024
+      "scope": "legacy"
     },
     {
       "path": "vm.async.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.exceptions.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "vm.antiDebugTiming.enabled",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "scope": "build"
     },
     {
       "path": "ast.stringArray.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "ast.stringArray.encoding",
       "type": "enum",
-      "default": "blake3-xof",
+      "default": "xor-base64",
       "enum": [
-        "blake3-xof",
-        "base64",
-        "rc4"
-      ]
+        "xor-base64",
+        "base64"
+      ],
+      "scope": "build",
+      "aliases": {
+        "blake3-xof": "xor-base64",
+        "rc4": "xor-base64"
+      }
     },
     {
       "path": "ast.stringArray.threshold",
       "type": "number",
-      "default": 3
+      "default": 3,
+      "scope": "build"
     },
     {
       "path": "ast.controlFlowFlattening.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "ast.controlFlowFlattening.threshold",
       "type": "number",
       "default": 0.75,
       "min": 0,
-      "max": 1
+      "max": 1,
+      "scope": "build"
     },
     {
       "path": "ast.deadCode.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "ast.deadCode.rate",
       "type": "number",
       "default": 0.2,
       "min": 0,
-      "max": 1
+      "max": 1,
+      "scope": "build"
     },
     {
       "path": "ast.identifierRenaming.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "ast.identifierRenaming.generator",
@@ -347,17 +380,19 @@
       "enum": [
         "hex",
         "base54"
-      ]
+      ],
+      "scope": "build"
     },
     {
       "path": "ast.selfDefending.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "ast.sourceMap",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "detectors.mode",
@@ -365,308 +400,337 @@
       "default": "score",
       "enum": [
         "score",
-        "block",
         "off"
-      ]
+      ],
+      "scope": "browser",
+      "aliases": {
+        "block": "score"
+      }
     },
     {
       "path": "detectors.sampleIntervalMs",
       "type": "number",
-      "default": 50
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.webdriver.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.webdriver.weight",
       "type": "integer",
       "default": 30,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.webdriver.tier",
       "type": "enum",
-      "default": "low",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.headlessUA.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.headlessUA.weight",
       "type": "integer",
       "default": 30,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.headlessUA.tier",
       "type": "enum",
-      "default": "low",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.plugins.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.plugins.weight",
       "type": "integer",
       "default": 10,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.plugins.tier",
       "type": "enum",
-      "default": "low",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.isTrusted.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.isTrusted.weight",
       "type": "integer",
       "default": 15,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.isTrusted.tier",
       "type": "enum",
-      "default": "low",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.envConsistency.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.envConsistency.weight",
       "type": "integer",
       "default": 20,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.envConsistency.tier",
       "type": "enum",
-      "default": "low",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.cdp.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.cdp.weight",
       "type": "integer",
       "default": 35,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.cdp.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.stealthOverride.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.stealthOverride.weight",
       "type": "integer",
       "default": 25,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.stealthOverride.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.behaviorEntropy.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.behaviorEntropy.weight",
       "type": "integer",
       "default": 25,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.behaviorEntropy.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.devtools.enabled",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.devtools.weight",
       "type": "integer",
       "default": 40,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.devtools.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.debuggerTiming.enabled",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.debuggerTiming.weight",
       "type": "integer",
       "default": 30,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.debuggerTiming.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.stackCheck.enabled",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.stackCheck.weight",
       "type": "integer",
       "default": 20,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.stackCheck.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.ttlSeconds",
       "type": "number",
-      "default": 600
+      "default": 600,
+      "scope": "server"
     },
     {
       "path": "protocol.token.refresh",
       "type": "enum",
-      "default": "response-header",
       "enum": [
         "response-header",
         "none"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.bind.fingerprint",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "server"
     },
     {
       "path": "protocol.token.bind.ua",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.bind.ipPrefix",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.algorithm",
       "type": "enum",
-      "default": "ed25519",
       "enum": [
         "ed25519"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.cookie.name",
       "type": "string",
-      "default": "__sa_t"
+      "default": "__sa_t",
+      "scope": "server"
     },
     {
       "path": "protocol.token.cookie.httpOnly",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.token.cookie.secure",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "server"
     },
     {
       "path": "protocol.token.cookie.sameSite",
@@ -676,100 +740,108 @@
         "Lax",
         "Strict",
         "None"
-      ]
+      ],
+      "scope": "server"
     },
     {
       "path": "protocol.attest.header",
       "type": "string",
-      "default": "X-SA-Attest"
+      "default": "X-SA-Attest",
+      "scope": "shared"
     },
     {
       "path": "protocol.attest.maxBytes",
       "type": "number",
-      "default": 2048
+      "scope": "legacy"
     },
     {
       "path": "protocol.attest.singleFlight",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.fingerprintHeader.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "shared"
     },
     {
       "path": "protocol.fingerprintHeader.name",
       "type": "string",
-      "default": "X-SA-Fp"
+      "default": "X-SA-Fp",
+      "scope": "shared"
     },
     {
       "path": "protocol.pow.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.pow.algorithm",
       "type": "enum",
-      "default": "blake3",
       "enum": [
         "blake3"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "protocol.pow.adaptive",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.pow.baseDifficulty",
       "type": "number",
-      "default": 18
+      "default": 18,
+      "scope": "server"
     },
     {
       "path": "protocol.pow.maxDifficulty",
       "type": "number",
-      "default": 24
+      "scope": "legacy"
     },
     {
       "path": "protocol.pow.nonceHmac",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.challenge.status",
       "type": "number",
-      "default": 428
+      "scope": "legacy"
     },
     {
       "path": "protocol.serverScore.recompute",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "protocol.serverScore.trustClientScore",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "protocol.risk.low",
       "type": "number",
-      "default": 30
+      "scope": "legacy"
     },
     {
       "path": "protocol.risk.medium",
       "type": "number",
-      "default": 60
+      "default": 60,
+      "scope": "server"
     },
     {
       "path": "protocol.risk.high",
       "type": "number",
-      "default": 80
+      "default": 80,
+      "scope": "server"
     },
     {
       "path": "protocol.risk.critical",
       "type": "number",
-      "default": 95
+      "default": 95,
+      "scope": "server"
     },
     {
       "path": "protocol.response.low",
@@ -780,7 +852,8 @@
         "challenge",
         "decoy",
         "deny"
-      ]
+      ],
+      "scope": "server"
     },
     {
       "path": "protocol.response.medium",
@@ -791,7 +864,8 @@
         "challenge",
         "decoy",
         "deny"
-      ]
+      ],
+      "scope": "server"
     },
     {
       "path": "protocol.response.high",
@@ -802,7 +876,8 @@
         "challenge",
         "decoy",
         "deny"
-      ]
+      ],
+      "scope": "server"
     },
     {
       "path": "protocol.response.critical",
@@ -813,77 +888,83 @@
         "challenge",
         "decoy",
         "deny"
-      ]
+      ],
+      "scope": "server"
     },
     {
       "path": "server.verify.stateless",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "server.rateLimit.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "server.rateLimit.perTokenPerMinute",
       "type": "number",
-      "default": 120
+      "default": 120,
+      "scope": "server"
     },
     {
       "path": "server.rateLimit.perIpPerMinute",
       "type": "number",
-      "default": 60
+      "default": 60,
+      "scope": "server"
     },
     {
       "path": "server.edgeFingerprint.enabled",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "server.decoy.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "runtime.requestBudget",
       "type": "enum",
-      "default": "session",
       "enum": [
         "session",
         "request"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "runtime.beacon.enabled",
       "type": "boolean",
-      "default": false
+      "scope": "legacy"
     },
     {
       "path": "overrides",
       "type": "object",
-      "default": {}
+      "default": {},
+      "scope": "project"
     },
     {
       "path": "defense.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.response",
       "type": "enum",
-      "default": "decoy",
       "enum": [
         "report",
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "defense.vmSelfDefense.integrity.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.integrity.mode",
@@ -894,17 +975,20 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.integrity.checkInterval",
       "type": "integer",
-      "default": 250
+      "default": 250,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.hookDetection.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.hookDetection.mode",
@@ -915,17 +999,20 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.hookDetection.checkInterval",
       "type": "integer",
-      "default": 1000
+      "default": 1000,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.proxyTraps.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.proxyTraps.mode",
@@ -936,12 +1023,14 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.stackValidation.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.stackValidation.mode",
@@ -952,38 +1041,42 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.stackValidation.checkInterval",
       "type": "integer",
-      "default": 500
+      "default": 500,
+      "scope": "browser"
     },
     {
       "path": "defense.vmSelfDefense.workflowDisruption.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "defense.vmSelfDefense.workflowDisruption.mode",
       "type": "enum",
-      "default": "decoy",
       "enum": [
         "report",
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "defense.vmSelfDefense.workflowDisruption.decoyCycles",
       "type": "integer",
-      "default": 2
+      "default": 2,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.devtools.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.devtools.response",
@@ -994,37 +1087,44 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.devtools.checkInterval",
       "type": "integer",
-      "default": 500
+      "default": 500,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.devtools.sizeDelta",
       "type": "integer",
-      "default": 200
+      "default": 200,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.breakpointNeutralization.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.breakpointNeutralization.thresholdMs",
       "type": "integer",
-      "default": 120
+      "default": 120,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.breakpointNeutralization.toStringThresholdMs",
       "type": "integer",
-      "default": 10
+      "default": 10,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.breakpointNeutralization.maxExecMs",
       "type": "integer",
-      "default": 2000
+      "default": 2000,
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.breakpointNeutralization.response",
@@ -1035,167 +1135,185 @@
         "decoy",
         "disrupt",
         "deny"
-      ]
+      ],
+      "scope": "browser"
     },
     {
       "path": "defense.virtualDebug.fingerprint.enabled",
       "type": "boolean",
-      "default": true
+      "scope": "legacy"
     },
     {
       "path": "defense.virtualDebug.fingerprint.headerName",
       "type": "string",
-      "default": "X-SA-Fp"
+      "scope": "legacy"
     },
     {
       "path": "defense.virtualDebug.decoyBytecode.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "build"
     },
     {
       "path": "defense.virtualDebug.decoyBytecode.decoyCount",
       "type": "integer",
-      "default": 16
+      "scope": "legacy"
     },
     {
       "path": "defense.virtualDebug.antiLLM.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "shared"
     },
     {
       "path": "defense.virtualDebug.antiLLM.requireRuntimeProof",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "server"
     },
     {
       "path": "defense.virtualDebug.antiLLM.maxAttestAgeMs",
       "type": "integer",
-      "default": 90000
+      "default": 90000,
+      "scope": "server",
+      "min": 1
     },
     {
       "path": "defense.virtualDebug.antiLLM.buildSecret",
       "type": "string",
-      "default": ""
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.vmIntegrity.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.vmIntegrity.weight",
       "type": "integer",
-      "default": 45
+      "default": 45,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.vmIntegrity.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.fnHook.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.fnHook.weight",
       "type": "integer",
-      "default": 35
+      "default": 35,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.fnHook.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.proxyTrap.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.proxyTrap.weight",
       "type": "integer",
-      "default": 30
+      "default": 30,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.proxyTrap.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.stackFrame.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.stackFrame.weight",
       "type": "integer",
-      "default": 25
+      "default": 25,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.stackFrame.tier",
       "type": "enum",
-      "default": "mid",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.devtoolsActive.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.devtoolsActive.weight",
       "type": "integer",
-      "default": 35
+      "default": 35,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.devtoolsActive.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     },
     {
       "path": "detectors.items.antiLLM.enabled",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "scope": "browser"
     },
     {
       "path": "detectors.items.antiLLM.weight",
       "type": "integer",
-      "default": 40
+      "default": 40,
+      "scope": "shared"
     },
     {
       "path": "detectors.items.antiLLM.tier",
       "type": "enum",
-      "default": "high",
       "enum": [
         "low",
         "mid",
         "high"
-      ]
+      ],
+      "scope": "legacy"
     }
   ]
 }

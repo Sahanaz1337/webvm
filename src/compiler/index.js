@@ -231,6 +231,7 @@ class Emitter {
     this.decoys = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
     this.nestedVMEnabled = !!opts.nestedVM;
     this.doneSet = opts.doneSet || new WeakSet();
+    this.outcomes = this.parent ? this.parent.outcomes : opts.outcomes;
 
     this.code = [];
     this.opPositions = new Set();
@@ -423,6 +424,16 @@ class Emitter {
   }
 
   compile() {
+    try {
+      return this.compileBody();
+    } catch (error) {
+      // Identify the original failing closure even when its whole parent rolls back.
+      if (error instanceof Unsupported && !error.failedNode) error.failedNode = this.node;
+      throw error;
+    }
+  }
+
+  compileBody() {
     this.prepare();
     for (const u of this.paramUnpack) {
       if (u.rest) { this.op(OPS.REST_ARGS, u.restIndex); this.op(OPS.STORE_LOCAL, u.tmp); }
@@ -845,12 +856,17 @@ class Emitter {
         break;
       }
       case 'ArrayExpression':
-        for (const el of node.elements) { if (!el || el.type === 'SpreadElement') fail('array hole/spread'); this.expr(el); }
+        for (const el of node.elements) {
+          if (!el) fail('array hole');
+          if (el.type === 'SpreadElement') fail('spread');
+          this.expr(el);
+        }
         this.op(OPS.NEW_ARRAY, node.elements.length);
         break;
       case 'ObjectExpression':
         this.op(OPS.NEW_OBJECT);
         for (const prop of node.properties) {
+          if (prop.type === 'SpreadElement') fail('spread');
           if (prop.type !== 'ObjectProperty' || prop.method) fail('object prop');
           if (prop.computed) this.expr(prop.key);
           else {
@@ -945,7 +961,12 @@ function buildMeta(em, id, opts) {
   }
   meta.code = blake3Mask(finalCode, meta);
 
-  if (opts.nestedVM && !meta.isAsync && !meta.isGenerator && em.upNames.length === 0) {
+  let singleReason, detail;
+  if (!opts.nestedVM) singleReason = 'nested_disabled';
+  else if (meta.isAsync) singleReason = 'async';
+  else if (meta.isGenerator) singleReason = 'generator';
+  else if (em.upNames.length) singleReason = 'upvalue';
+  else {
     try {
       const mini = new MiniEmitter(em.node).run();
       meta.nested = { code: mini.code, consts: mini.consts };
@@ -953,8 +974,16 @@ function buildMeta(em, id, opts) {
       meta.code = blake3Mask(shell, meta);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
+      singleReason = 'nested_unsupported';
+      detail = e.message;
     }
   }
+  // Keep reporting separate from the emitted runtime definitions.
+  const decision = meta.nested
+    ? { status: 'nested', reason: 'nested_enabled' }
+    : { status: 'single', reason: singleReason };
+  if (detail) decision.detail = detail;
+  em.outcomes.set(meta, { node: em.node, decision });
   return meta;
 }
 
@@ -979,24 +1008,75 @@ function fnScore(node) {
   return Math.min(100, Math.round(n * 1.5));
 }
 
-function compileSource(source, opts = {}) {
-  const ast = parser.parse(source, {
+function parseSource(source) {
+  return parser.parse(source, {
     sourceType: 'unambiguous',
     allowReturnOutsideFunction: true,
     errorRecovery: false
   });
+}
 
-  const pathMap = new WeakMap();
-  traverse(ast, { Function(p) { if (!pathMap.has(p.node)) pathMap.set(p.node, p); } });
+function scopeReason(node) {
+  if (t.isWithStatement(node)) return 'with';
+  if (t.isCallExpression(node) && t.isIdentifier(node.callee, { name: 'eval' })) return 'direct_eval';
+  return null;
+}
 
-  const candidates = [];
-  traverse(ast, {
-    FunctionDeclaration(p) { candidates.push(p); },
-    FunctionExpression(p) { candidates.push(p); },
-    ArrowFunctionExpression(p) { candidates.push(p); },
-    ObjectMethod(p) { candidates.push(p); },
-    ClassMethod(p) { candidates.push(p); }
+function hasDynamicScope(source) {
+  let found = false;
+  t.traverseFast(parseSource(source), node => {
+    if (scopeReason(node)) found = true;
   });
+  return found;
+}
+
+function reportName(p) {
+  const { node, parent } = p;
+  if (node.id) return fnDisplayName(node);
+  if (t.isVariableDeclarator(parent) && t.isIdentifier(parent.id)) return parent.id.name;
+  const owner = t.isObjectProperty(parent) ? parent : node;
+  if (!owner.computed && t.isIdentifier(owner.key)) return owner.key.name;
+  if (t.isPrivateName(owner.key)) return '#' + owner.key.id.name;
+  return fnDisplayName(node);
+}
+
+function reportCoverage(records) {
+  const coverage = { total: records.size, nested: 0, single: 0, fallback: 0, skipped: 0, functions: [] };
+  for (const [node, { name, decision }] of records) {
+    const { line, column } = node.loc.start;
+    coverage[decision.status]++;
+    coverage.functions.push({ name, selectorName: fnDisplayName(node), line, column: column + 1, ...decision });
+  }
+  return coverage;
+}
+
+function compileSource(source, opts = {}) {
+  const ast = parseSource(source);
+  const pathMap = new WeakMap();
+  const candidates = [];
+  const records = new Map();
+  const scopeSites = new Map();
+  function checkScope(p) {
+    const reason = scopeReason(p.node);
+    if (!reason) return;
+    const owner = p.getFunctionParent();
+    scopeSites.set(owner && owner.node, reason);
+  }
+  traverse(ast, {
+    Function(p) {
+      pathMap.set(p.node, p);
+      const candidate = p.isFunctionDeclaration() || p.isFunctionExpression() || p.isArrowFunctionExpression()
+        || p.isObjectMethod() || p.isClassMethod();
+      if (candidate) candidates.push(p);
+      // Some closures are visited recursively but their enclosing definition is rolled back.
+      const decision = { status: 'fallback', reason: candidate ? 'enclosing_fallback' : 'unsupported_function' };
+      records.set(p.node, { name: reportName(p), decision });
+    },
+    WithStatement: checkScope,
+    CallExpression: checkScope
+  });
+  const dynamicScope = scopeSites.size > 0;
+  const skip = (p, reason) => { records.get(p.node).decision = { status: 'skipped', reason }; };
 
   // selector filter (include / exclude / scoreThreshold / coverage)
   const sel = opts.selector;
@@ -1005,21 +1085,36 @@ function compileSource(source, opts = {}) {
     const fileName = opts.fileName || '';
     const inc = sel.include || [];
     const exc = sel.exclude || [];
-    const info = candidates.map((p) => {
+    const thr = sel.scoreThreshold || 0;
+    const cov = sel.coverage === undefined ? 1 : sel.coverage;
+    // Account for non-candidate methods in the report without adding them to
+    // the ranked candidate pool or changing the requested selection ratio.
+    const info = Array.from(records.keys(), node => pathMap.get(node)).map((p) => {
       const nm = fnDisplayName(p.node);
       const sc = fnScore(p.node);
       const inInclude = inc.length ? inc.some((pat) => matchesPat(pat, nm) || matchesPat(pat, fileName)) : false;
       const inExclude = exc.some((pat) => matchesPat(pat, nm) || matchesPat(pat, fileName));
       return { p, nm, sc, inInclude, inExclude };
-    }).filter((x) => !x.inExclude && (!inc.length || x.inInclude));
+    }).filter((x) => {
+      if (x.inExclude) skip(x.p, 'selector_exclude');
+      else if (inc.length && !x.inInclude) skip(x.p, 'selector_include');
+      else if (records.get(x.p.node).decision.reason === 'unsupported_function') {
+        if (!x.inInclude && x.sc < thr) skip(x.p, 'selector_score');
+        else if (!x.inInclude && cov === 0) skip(x.p, 'selector_coverage');
+      } else return true;
+      return false;
+    });
     const forced = info.filter((x) => x.inInclude);
     const normal = info.filter((x) => !x.inInclude);
-    const thr = sel.scoreThreshold || 0;
-    const cov = sel.coverage === undefined ? 1 : sel.coverage;
-    let filtered = normal.filter((x) => x.sc >= thr);
+    let filtered = normal.filter((x) => {
+      if (x.sc >= thr) return true;
+      skip(x.p, 'selector_score');
+      return false;
+    });
     filtered.sort((a, b) => b.sc - a.sc);
     if (cov < 1) {
       const keep = Math.round(filtered.length * Math.max(0, cov));
+      for (const x of filtered.slice(keep)) skip(x.p, 'selector_coverage');
       filtered = filtered.slice(0, keep);
     }
     selectedCandidates = forced.concat(filtered).map((x) => x.p);
@@ -1027,17 +1122,25 @@ function compileSource(source, opts = {}) {
 
   const allDefs = [];
   const done = new WeakSet();
+  const outcomes = new WeakMap();
   const idRef = { next: opts.startId || 1 };
   const compiledRoots = [];
 
   // Compile inner-most last? We compile each root with recursive closure compilation; mark descendants done as they are emitted.
   for (const p of selectedCandidates) {
+    // Direct eval and with can observe lexical bindings beyond the containing
+    // function. Keep this entire source file native, including unselected scopes.
+    if (dynamicScope) {
+      records.get(p.node).decision = { status: 'fallback', reason: scopeSites.get(p.node) || 'dynamic_scope' };
+      continue;
+    }
     if (done.has(p.node)) continue;
     const beforeDefs = allDefs.length;
     try {
       const em = new Emitter(p, p.node, {
         parent: null,
         allDefs,
+        outcomes,
         pathMap,
         idRef,
         opcodeRandomization: opts.opcodeRandomization,
@@ -1057,6 +1160,13 @@ function compileSource(source, opts = {}) {
     } catch (e) {
       allDefs.length = beforeDefs;
       if (!(e instanceof Unsupported)) throw e;
+      const failedNode = e.failedNode || p.node;
+      const reason = e.message === 'spread' ? 'spread' : 'unsupported_syntax';
+      const detail = e.message.replace(/^duplicate declaration .+$/, 'duplicate declaration');
+      records.get(failedNode).decision = { status: 'fallback', reason, detail };
+      if (failedNode !== p.node) {
+        records.get(p.node).decision = { status: 'fallback', reason: 'closure_fallback', detail: reason };
+      }
       continue;
     }
   }
@@ -1081,8 +1191,17 @@ function compileSource(source, opts = {}) {
     ]);
   }
 
-  const out = generate(ast, { comments: true }, source);
-  return { code: out.code, definitions: allDefs, count: allDefs.length, nextId: idRef.next };
+  // Only committed definitions count. A closure emitted by a selected parent
+  // belongs to the result even if it wasn't separately selected as a root.
+  for (const meta of allDefs) {
+    const { node, decision } = outcomes.get(meta);
+    records.get(node).decision = decision;
+  }
+  const code = dynamicScope ? source : generate(ast, { comments: true }, source).code;
+  return {
+    code, definitions: allDefs, count: allDefs.length, nextId: idRef.next,
+    dynamicScope, coverage: reportCoverage(records)
+  };
 }
 
 // Build the mini-VM interpreter itself as bytecode for nestedVM (VM-in-VM)
@@ -1099,4 +1218,4 @@ function buildMiniVmDefinition(startId = 900000, opts = {}) {
   return meta;
 }
 
-module.exports = { compileSource, buildMiniVmDefinition, MINI_SRC, Unsupported };
+module.exports = { compileSource, hasDynamicScope, buildMiniVmDefinition, MINI_SRC, Unsupported };

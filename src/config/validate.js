@@ -19,7 +19,7 @@ const types = {
   integer: Number.isSafeInteger,
   object: isObject,
   array: Array.isArray,
-  enum: (v, o) => o.enum.includes(v)
+  enum: (v, o) => o.enum.includes(v) || (typeof v === 'string' && Object.hasOwn(o.aliases || {}, v))
 };
 const validPattern = /^(?![!\/\\]|[a-zA-Z]:)(?!.*(?:^|[\/\\])\.\.(?:[\/\\]|$))(?=.*\S)[^\r\n\x00]+$/;
 const reserved = new Set(['version', 'locale', 'strength', 'overrides', '$schema']);
@@ -32,6 +32,9 @@ function validateConfig(config) {
     if (!types[option.type](value, option)) {
       const expected = option.enum ? option.enum.join(' | ') : option.type;
       return errors.push(label + ': expected ' + expected);
+    }
+    if (key === 'defense.virtualDebug.antiLLM.buildSecret' && value !== '') {
+      errors.push(label + ': remove this field. Client configuration cannot store a secret');
     }
     if ((option.min != null && value < option.min) || (option.max != null && value > option.max)) errors.push(label + ': out of range');
     if (option.type === 'array' && value.some(x => typeof x !== 'string')) {
@@ -75,4 +78,4 @@ function assertConfig(config) {
   }
 }
 
-module.exports = { assertConfig, validateConfig, schema, reserved, validPattern };
+module.exports = { assertConfig, validateConfig, schema, reserved, validPattern, options };

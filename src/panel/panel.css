@@ -144,3 +144,10 @@ small { font-size: 12px; font-variant-numeric: tabular-nums; }
   .control input[type=checkbox]::before { display: none; }
   [aria-pressed=true], [aria-current=true] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+#legacy { margin-block: 14px; padding: 18px; background: #fff9e9; border-color: #efd6a0; }
+#legacy p, #legacy summary { color: #775014; font-size: 14px; }
+#legacy summary { cursor: pointer; }
+#legacy ul { max-height: 12rem; overflow: auto; font: 13px/1.65 monospace; overflow-wrap: anywhere; }
+#migrate { margin-top: 12px; }
+.row .scope { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; }

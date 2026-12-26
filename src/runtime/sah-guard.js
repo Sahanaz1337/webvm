@@ -149,7 +149,7 @@
     var enabledMap = opts.enabledMap || null;
     var weights = opts.weights || DEFAULT_WEIGHTS;
     var headerName = opts.headerName || 'X-SA-Attest';
-    var fpName = opts.fingerprintHeader || 'X-SA-Fp';
+    var fpName = opts.fingerprintHeader === false ? null : (opts.fingerprintHeader || 'X-SA-Fp');
     var requireProof = opts.requireRuntimeProof !== false;
     var defenseCfg = opts.defenseConfig || null;
     var state = { attested: false, inflight: false, localScore: 0 };
@@ -190,7 +190,7 @@
         v: 2,
         b: bits,
         t: Date.now(),
-        fph: d ? d.fingerprint() : undefined
+        fph: d && fpName ? d.fingerprint() : undefined
       };
       if (d && requireProof && (!defenseCfg || !defenseCfg.virtualDebug || !defenseCfg.virtualDebug.antiLLM || defenseCfg.virtualDebug.antiLLM.enabled !== false)) {
         payload.r = d.runtimeProof();

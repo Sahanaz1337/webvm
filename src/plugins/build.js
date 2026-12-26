@@ -25,13 +25,17 @@ function runBuild(root, dirs, options) {
   checkPublishDir(root, dirs, options);
   const inputs = options.outDir ? [path.resolve(root, options.outDir)] : [...dirs];
   if (!inputs.length) return;
-  const { publishDir, strict, maxBytes } = options;
+  const { publishDir, strict, maxBytes, failOnFallback } = options;
   const config = loadPluginConfig(root, options);
   const results = inputs.map(input => {
     const output = publishDir === undefined ? input : path.resolve(root, publishDir);
-    const result = pack({ input, output, config, strict, maxBytes });
+    const result = pack({ input, output, config, strict, maxBytes, failOnFallback });
     if (options.logger !== false) {
       console.log('[webvm] ' + result.files + ' files, ' + result.outputBytes + ' bytes -> ' + output);
+      const { fallback, dynamicScopeFiles } = result.coverage;
+      if (fallback || dynamicScopeFiles.length) {
+        console.warn('[webvm] native fallback: ' + fallback + ' functions, ' + dynamicScopeFiles.length + ' dynamic-scope files');
+      }
       for (const warning of result.warnings) console.warn('[webvm] ' + warning);
     }
     return result;

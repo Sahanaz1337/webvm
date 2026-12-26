@@ -67,13 +67,15 @@ test('CLI rejects typos, missing files, invalid arguments and broken JSON', t =>
 test('all presets resolve to valid options with labels for every language', () => {
   const defaults = require('../root/sahanaz1337/sah.config.full.json');
   for (const option of schema.options) {
-    assert.deepEqual(option.path.split('.').reduce((value, k) => value[k], defaults), option.default, option.path);
+    assert.deepEqual(option.path.split('.').reduce((value, k) => value?.[k], defaults), option.default, option.path);
   }
   for (const strength of ['off', 'basic', 'standard', 'strong', 'max']) {
     const result = resolveConfigObject({ strength });
     assert.deepEqual(validateConfig(result), []);
     for (const option of schema.options) {
-      assert.notEqual(option.path.split('.').reduce((value, k) => value[k], result), undefined);
+      const actual = option.path.split('.').reduce((value, k) => value?.[k], result);
+      if (option.scope === 'legacy') assert.equal(actual, undefined, option.path);
+      else assert.notEqual(actual, undefined, option.path);
     }
   }
   for (const locale of ['Eng', 'TW_ZH', 'ZH_CN']) {

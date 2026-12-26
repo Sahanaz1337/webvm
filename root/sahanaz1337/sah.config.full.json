@@ -13,30 +13,12 @@
   },
   "shell": {
     "enabled": true,
-    "chunkEncryption": {
-      "enabled": true,
-      "algorithm": "blake3-xof",
-      "keyDerivation": "payload-hash",
-      "segmentSize": 4096,
-      "rotatePerChunk": true
-    },
     "loaderStub": {
-      "enabled": true,
       "inline": false,
-      "polymorphicPerBuild": true,
-      "minify": true
+      "polymorphicPerBuild": true
     },
     "integrity": {
-      "enabled": true,
-      "mode": "key-rebuild",
-      "blockSize": 4096
-    },
-    "nestedVm": {
-      "enabled": true,
-      "functions": []
-    },
-    "csp": {
-      "mode": "auto"
+      "enabled": true
     }
   },
   "vm": {
@@ -46,33 +28,11 @@
     "include": [],
     "exclude": [],
     "nested": {
-      "enabled": true,
-      "threshold": 80
+      "enabled": true
     },
     "isa": {
       "opcodeRandomization": true,
-      "enginePoolSize": 4,
-      "metamorphic": true,
-      "handlerVariants": 4,
-      "handlerDecoys": true,
-      "threadedDispatch": true,
-      "keyedDispatch": true,
-      "superOps": false
-    },
-    "registers": {
-      "indexXor": true,
-      "valueXor": true
-    },
-    "bytecodeEncryption": {
-      "enabled": true,
-      "algorithm": "blake3-xof",
-      "segmentSize": 1024
-    },
-    "async": {
-      "enabled": true
-    },
-    "exceptions": {
-      "enabled": true
+      "handlerDecoys": true
     },
     "antiDebugTiming": {
       "enabled": false
@@ -81,7 +41,7 @@
   "ast": {
     "stringArray": {
       "enabled": true,
-      "encoding": "blake3-xof",
+      "encoding": "xor-base64",
       "threshold": 3
     },
     "controlFlowFlattening": {
@@ -98,143 +58,104 @@
     },
     "selfDefending": {
       "enabled": true
-    },
-    "sourceMap": false
+    }
   },
   "detectors": {
     "mode": "score",
-    "sampleIntervalMs": 50,
     "items": {
       "webdriver": {
         "enabled": true,
-        "weight": 30,
-        "tier": "low"
+        "weight": 30
       },
       "headlessUA": {
         "enabled": true,
-        "weight": 30,
-        "tier": "low"
+        "weight": 30
       },
       "plugins": {
         "enabled": true,
-        "weight": 10,
-        "tier": "low"
+        "weight": 10
       },
       "isTrusted": {
         "enabled": true,
-        "weight": 15,
-        "tier": "low"
+        "weight": 15
       },
       "envConsistency": {
         "enabled": true,
-        "weight": 20,
-        "tier": "low"
+        "weight": 20
       },
       "cdp": {
         "enabled": true,
-        "weight": 35,
-        "tier": "mid"
+        "weight": 35
       },
       "stealthOverride": {
         "enabled": true,
-        "weight": 25,
-        "tier": "mid"
+        "weight": 25
       },
       "behaviorEntropy": {
         "enabled": true,
-        "weight": 25,
-        "tier": "mid"
+        "weight": 25
       },
       "devtools": {
         "enabled": false,
-        "weight": 40,
-        "tier": "high"
+        "weight": 40
       },
       "debuggerTiming": {
         "enabled": false,
-        "weight": 30,
-        "tier": "high"
+        "weight": 30
       },
       "stackCheck": {
         "enabled": false,
-        "weight": 20,
-        "tier": "high"
+        "weight": 20
       },
       "vmIntegrity": {
         "enabled": true,
-        "weight": 45,
-        "tier": "high"
+        "weight": 45
       },
       "fnHook": {
         "enabled": true,
-        "weight": 35,
-        "tier": "mid"
+        "weight": 35
       },
       "proxyTrap": {
         "enabled": true,
-        "weight": 30,
-        "tier": "mid"
+        "weight": 30
       },
       "stackFrame": {
         "enabled": true,
-        "weight": 25,
-        "tier": "mid"
+        "weight": 25
       },
       "devtoolsActive": {
         "enabled": true,
-        "weight": 35,
-        "tier": "high"
+        "weight": 35
       },
       "antiLLM": {
         "enabled": true,
-        "weight": 40,
-        "tier": "high"
+        "weight": 40
       }
     }
   },
   "protocol": {
     "token": {
       "ttlSeconds": 600,
-      "refresh": "response-header",
       "bind": {
-        "fingerprint": true,
-        "ua": true,
-        "ipPrefix": false
+        "fingerprint": true
       },
-      "algorithm": "ed25519",
       "cookie": {
         "name": "__sa_t",
-        "httpOnly": true,
         "secure": true,
         "sameSite": "Lax"
       }
     },
     "attest": {
-      "header": "X-SA-Attest",
-      "maxBytes": 2048,
-      "singleFlight": true
+      "header": "X-SA-Attest"
     },
     "fingerprintHeader": {
       "enabled": true,
       "name": "X-SA-Fp"
     },
     "pow": {
-      "enabled": true,
-      "algorithm": "blake3",
-      "adaptive": true,
-      "baseDifficulty": 18,
-      "maxDifficulty": 24,
-      "nonceHmac": true
-    },
-    "challenge": {
-      "status": 428
-    },
-    "serverScore": {
-      "recompute": true,
-      "trustClientScore": false
+      "baseDifficulty": 18
     },
     "risk": {
-      "low": 30,
       "medium": 60,
       "high": 80,
       "critical": 95
@@ -247,31 +168,14 @@
     }
   },
   "server": {
-    "verify": {
-      "stateless": true
-    },
     "rateLimit": {
-      "enabled": true,
       "perTokenPerMinute": 120,
       "perIpPerMinute": 60
-    },
-    "edgeFingerprint": {
-      "enabled": false
-    },
-    "decoy": {
-      "enabled": true
-    }
-  },
-  "runtime": {
-    "requestBudget": "session",
-    "beacon": {
-      "enabled": false
     }
   },
   "overrides": {},
   "defense": {
     "enabled": true,
-    "response": "decoy",
     "vmSelfDefense": {
       "integrity": {
         "enabled": true,
@@ -293,8 +197,6 @@
         "checkInterval": 500
       },
       "workflowDisruption": {
-        "enabled": true,
-        "mode": "decoy",
         "decoyCycles": 2
       }
     },
@@ -312,19 +214,13 @@
         "maxExecMs": 2000,
         "response": "report"
       },
-      "fingerprint": {
-        "enabled": true,
-        "headerName": "X-SA-Fp"
-      },
       "decoyBytecode": {
-        "enabled": true,
-        "decoyCount": 16
+        "enabled": true
       },
       "antiLLM": {
         "enabled": true,
         "requireRuntimeProof": true,
-        "maxAttestAgeMs": 90000,
-        "buildSecret": ""
+        "maxAttestAgeMs": 90000
       }
     }
   }

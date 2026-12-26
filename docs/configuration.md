@@ -9,11 +9,12 @@
 | 命令 | 行为 |
 | --- | --- |
 | `sah-pack init` | 创建 `sah.config.json`，保留已有文件 |
-| `sah-pack validate --json` | 校验字段名称、类型、枚举、范围和点路径 |
+| `sah-pack validate --json` | 校验字段名称、类型、枚举、范围和点路径，列出迁移诊断 |
 | `sah-pack schema --locale ZH_CN` | 将编辑器使用的 JSON Schema 输出到标准输出 |
 | `sah-pack plan --json` | 显示配置来源、路径、档位和解析结果，允许输入目录尚未创建 |
 | `sah-pack build --dry-run --json` | 扫描实际文件和目标目录，预览处理动作，不编译或写入 |
 | `sah-pack build --strict --max-bytes 10485760 --json` | 执行构建。发布前出现警告或产物超过 10 MiB 时失败 |
+| `sah-pack build --fail-on-fallback --json` | 出现原生回退、动态作用域保留或 AST 处理失败时在发布前终止 |
 | `sah-pack verify --strict --json` | 核对配置指定的输出目录，额外文件也视作失败 |
 | `sah-pack verify --dir path --json` | 独立核验指定目录，跳过项目配置 |
 | `sah-pack ui --port 7331` | 在回环地址启动面板，端口 `0` 由系统分配 |
@@ -46,7 +47,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，覆盖 186 个选项和 182 个可覆盖路径。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 112 个现行字段和 74 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -138,7 +139,23 @@ module.exports = {
 - Webpack 读取本次已写出的路径，支持 `[fullhash]` 名称。Node、Worker、库目标、取消写入与内存构建会跳过。开发服务器可先输出到磁盘，再通过 CLI 处理。
 - 构建工具可能每次生成新的哈希文件名。普通模式保留发布目录内的旧文件并发出警告，清单仅覆盖本次产物。严格模式下，请为每个版本使用新发布目录。
 
-配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
+配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`failOnFallback`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
+
+## 迁移到 0.11.0
+
+1. 使用 `validate --json` 检查原配置。`diagnostics` 的 `ignored` 表示旧键已停用，`alias` 表示旧枚举值将被转换。普通模式兼容读取旧键，`validate --strict`、`plan --strict` 与 `build --strict` 遇到诊断返回失败。旧配置中的非空 `defense.virtualDebug.antiLLM.buildSecret` 必须先移除。
+2. 执行 `sah-pack ui`。旧字段会在单独的迁移区列出。点击“清理旧字段并更新名称”，复核差异后保存。此前随模板生成的默认值可以移除，原有有效覆盖值会保留。`ast.stringArray.encoding` 的旧名 `blake3-xof` 和 `rc4` 均归为 `xor-base64`，按原有编码实现命名。旧的 `detectors.mode: block` 归为 `score`。
+3. 执行 `plan --json`。`scopes` 区分工具、浏览器、服务端、项目、描述字段与旧键。`resolved` 展示合并结果，`inactive` 列出可由配置提前判断的部分失效条件和相关开关。Node 示例的严格模式升级见[单次票据说明](attestation.md)。
+4. 使用 `build --json` 比较实际覆盖结果。`--fail-on-fallback` 只适用于真实构建，能和 `--strict` 一起使用。插件和编程接口对应 `failOnFallback: true`。策略跳过及已采用单层 VM 的函数不触发此选项。旧输出目录在拦截时保持原样。
+
+### 如何理解档位
+
+`vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，未提供多引擎轮换、多 handler 实现、变形、线程化分发、键控分发或超级指令。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
+
+- `vm.nested.enabled` 允许尝试嵌套。内层仅支持有限的数值和控制流语法。异步、生成器、捕获外层绑定、访问对象成员等情况可转为单层，具体以报告为准。
+- `shell.enabled` 与 `shell.integrity.enabled` 共同决定是否生成文件清单。`shell.loaderStub.polymorphicPerBuild` 只添加随机构建注释。
+- `target.framework` 和 `target.mode` 是描述字段。实际脚本选取由路径匹配配置决定。Node 示例的参数需要由服务端显式加载。
+- `detectors.items.isTrusted` 的内置检测结果固定为假，单独打开该项不会产生可信事件判定。`protocol.fingerprintHeader.enabled` 关闭时，客户端省略对应请求头以及信号中的 `fph`。
 
 ## 迁移到 0.10.0
 

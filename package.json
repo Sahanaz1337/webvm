@@ -1,6 +1,6 @@
 {
   "name": "webvm",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Sahanaz WebVM — JavaScript bytecode, front-end build tooling and a local configuration panel.",
   "license": "CC0-1.0",
   "bin": {
@@ -14,7 +14,7 @@
     "ui": "node bin/sah-pack.js ui",
     "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js && node test/defense.js && npm run test:tooling",
     "test:e2e": "node test/e2e.js",
-    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js test/build.js test/panel-ui.js test/verify.js test/schema.js",
+    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js test/build.js test/panel-ui.js test/verify.js test/schema.js test/attestation.js test/coverage.js test/capabilities.js",
     "test:integration": "npm --prefix integration run typecheck && npm --prefix integration test",
     "bench": "node scripts/benchmark.js"
   },

@@ -10,27 +10,27 @@
     "target.mode": "Integration",
     "target.includeScripts": "Script paths to transform",
     "target.excludeScripts": "Script paths to preserve",
-    "shell.enabled": "Shell enabled",
+    "shell.enabled": "Allow manifest generation",
     "shell.chunkEncryption.enabled": "Chunk encryption",
     "shell.chunkEncryption.algorithm": "Cipher",
     "shell.chunkEncryption.keyDerivation": "Key derivation",
     "shell.chunkEncryption.segmentSize": "Segment size",
     "shell.chunkEncryption.rotatePerChunk": "Rotate key per chunk",
     "shell.loaderStub.enabled": "Loader stub",
-    "shell.loaderStub.inline": "Inline into HTML",
-    "shell.loaderStub.polymorphicPerBuild": "Polymorphic per build",
+    "shell.loaderStub.inline": "Inline runtime script",
+    "shell.loaderStub.polymorphicPerBuild": "Add random build comment",
     "shell.loaderStub.minify": "Minify stub",
-    "shell.integrity.enabled": "Integrity check",
+    "shell.integrity.enabled": "Integrity manifest",
     "shell.integrity.mode": "Integrity mode",
     "shell.integrity.blockSize": "Block size",
     "shell.nestedVm.enabled": "Nested VM",
     "shell.nestedVm.functions": "Nested VM functions",
     "shell.csp.mode": "CSP mode",
     "vm.enabled": "VM enabled",
-    "vm.coverage": "VM coverage",
+    "vm.coverage": "Candidate selection ratio",
     "vm.scoreThreshold": "Score threshold",
     "vm.include": "Include",
-    "vm.exclude": "Exclude",
+    "vm.exclude": "Exclude root candidates",
     "vm.nested.enabled": "Nested virtualization",
     "vm.nested.threshold": "Nested threshold",
     "vm.isa.opcodeRandomization": "Opcode randomization",
@@ -177,10 +177,10 @@
     "defense.virtualDebug.fingerprint.headerName": "Fingerprint header",
     "defense.virtualDebug.decoyBytecode.enabled": "Decoy bytecode",
     "defense.virtualDebug.decoyBytecode.decoyCount": "Decoy count",
-    "defense.virtualDebug.antiLLM.enabled": "Anti-LLM / anti-CDP analysis",
-    "defense.virtualDebug.antiLLM.requireRuntimeProof": "Require runtime proof",
-    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "Proof validity (ms)",
-    "defense.virtualDebug.antiLLM.buildSecret": "Shared build secret",
+    "defense.virtualDebug.antiLLM.enabled": "Browser telemetry",
+    "defense.virtualDebug.antiLLM.requireRuntimeProof": "Require one-use server ticket",
+    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "Signal age limit (ms)",
+    "defense.virtualDebug.antiLLM.buildSecret": "Legacy field (ignored)",
     "detectors.items.vmIntegrity.enabled": "vmIntegrity detector",
     "detectors.items.vmIntegrity.weight": "vmIntegrity weight",
     "detectors.items.vmIntegrity.tier": "vmIntegrity FP tier",
@@ -247,9 +247,8 @@
       "aes-128-ctr": "AES-128-CTR"
     },
     "ast.stringArray.encoding": {
-      "blake3-xof": "BLAKE3-XOF",
-      "base64": "Base64",
-      "rc4": "RC4"
+      "xor-base64": "XOR + Base64",
+      "base64": "Base64"
     },
     "ast.identifierRenaming.generator": {
       "hex": "Hex",
@@ -257,7 +256,6 @@
     },
     "detectors.mode": {
       "score": "Score",
-      "block": "Block",
       "off": "Off"
     },
     "tier": {
@@ -284,5 +282,14 @@
       "session": "Session",
       "request": "Per request"
     }
+  },
+  "scope": {
+    "legacy": "Legacy option, ignored",
+    "metadata": "Metadata or display only",
+    "server": "Node server",
+    "project": "Project settings",
+    "shared": "Browser and server",
+    "browser": "Browser",
+    "build": "Build tooling"
   }
 }

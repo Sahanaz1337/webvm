@@ -10,27 +10,27 @@
     "target.mode": "接入方式",
     "target.includeScripts": "參與轉換的指令碼路徑",
     "target.excludeScripts": "保留原樣的指令碼路徑",
-    "shell.enabled": "啟用外殼",
+    "shell.enabled": "允許產生檔案清單",
     "shell.chunkEncryption.enabled": "啟用分塊加密",
     "shell.chunkEncryption.algorithm": "加密演算法",
     "shell.chunkEncryption.keyDerivation": "金鑰派生",
     "shell.chunkEncryption.segmentSize": "分段大小",
     "shell.chunkEncryption.rotatePerChunk": "逐塊輪換金鑰",
     "shell.loaderStub.enabled": "啟用 loader stub",
-    "shell.loaderStub.inline": "內嵌到 HTML",
-    "shell.loaderStub.polymorphicPerBuild": "每次建置多態",
+    "shell.loaderStub.inline": "內嵌執行階段指令碼",
+    "shell.loaderStub.polymorphicPerBuild": "加入隨機建置註解",
     "shell.loaderStub.minify": "壓縮 stub",
-    "shell.integrity.enabled": "啟用完整性校驗",
+    "shell.integrity.enabled": "完整性清單",
     "shell.integrity.mode": "完整性模式",
     "shell.integrity.blockSize": "校驗塊大小",
     "shell.nestedVm.enabled": "啟用巢狀 VM",
     "shell.nestedVm.functions": "巢狀 VM 函式列表",
     "shell.csp.mode": "CSP 模式",
     "vm.enabled": "啟用 VM",
-    "vm.coverage": "VM 覆蓋率",
+    "vm.coverage": "候選函式選取比例",
     "vm.scoreThreshold": "函式評分閾值",
     "vm.include": "強制包含",
-    "vm.exclude": "強制排除",
+    "vm.exclude": "排除根候選函式",
     "vm.nested.enabled": "啟用巢狀虛擬化",
     "vm.nested.threshold": "巢狀閾值",
     "vm.isa.opcodeRandomization": "隨機 opcode 對映",
@@ -159,7 +159,7 @@
     "defense.virtualDebug.breakpointNeutralization.enabled": "中斷點中和",
     "defense.virtualDebug.fingerprint.enabled": "環境指紋識別",
     "defense.virtualDebug.decoyBytecode.enabled": "誘餌位元組碼",
-    "defense.virtualDebug.antiLLM.enabled": "反 LLM/反 CDP 分析",
+    "defense.virtualDebug.antiLLM.enabled": "瀏覽器訊號",
     "detectors.items.vmIntegrity.enabled": "vmIntegrity 偵測器",
     "detectors.items.vmIntegrity.weight": "vmIntegrity 權重",
     "detectors.items.vmIntegrity.tier": "vmIntegrity 誤報等級",
@@ -196,9 +196,9 @@
     "defense.virtualDebug.breakpointNeutralization.response": "中斷點處理回應",
     "defense.virtualDebug.fingerprint.headerName": "指紋請求標頭名稱",
     "defense.virtualDebug.decoyBytecode.decoyCount": "誘餌數量",
-    "defense.virtualDebug.antiLLM.requireRuntimeProof": "要求執行階段證明",
-    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "證明有效期 (ms)",
-    "defense.virtualDebug.antiLLM.buildSecret": "建置共用金鑰"
+    "defense.virtualDebug.antiLLM.requireRuntimeProof": "要求伺服器單次票證",
+    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "訊號有效時間（毫秒）",
+    "defense.virtualDebug.antiLLM.buildSecret": "舊版欄位（已停用）"
   },
   "enums": {
     "locale": {
@@ -247,9 +247,8 @@
       "aes-128-ctr": "AES-128-CTR"
     },
     "ast.stringArray.encoding": {
-      "blake3-xof": "BLAKE3-XOF",
-      "base64": "Base64",
-      "rc4": "RC4"
+      "xor-base64": "XOR + Base64",
+      "base64": "Base64"
     },
     "ast.identifierRenaming.generator": {
       "hex": "十六進位",
@@ -257,7 +256,6 @@
     },
     "detectors.mode": {
       "score": "評分",
-      "block": "阻斷",
       "off": "關閉"
     },
     "tier": {
@@ -284,5 +282,14 @@
       "session": "工作階段級",
       "request": "每請求"
     }
+  },
+  "scope": {
+    "legacy": "舊版保留項，目前忽略",
+    "metadata": "僅作說明或介面顯示",
+    "server": "Node 伺服器",
+    "project": "專案設定",
+    "shared": "瀏覽器與伺服器",
+    "browser": "瀏覽器",
+    "build": "建置工具"
   }
 }

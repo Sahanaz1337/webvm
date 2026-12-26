@@ -155,11 +155,15 @@ function runBundle(dir) {
     const hdr = w.__SAH_GUARD__.buildAttestHeader();
     const g = srv.createGuardFromConfig(cfg, { powDifficulty: 8 });
     assert(guardJs.includes('X-SA-Fp'), 'fingerprint header embedded');
-    const res = g.handle({ method: 'GET', path: '/api', headers: { 'X-My-Attest': hdr, 'X-SA-Fp': w.__sahDefense.fingerprint() } });
+    const request = { method: 'GET', path: '/api', scope: 'test-account' };
+    const ticket = g.issueRuntimeTicket({ ...request, attestHeader: hdr });
+    const res = g.handle({ ...request, headers: {
+      'X-My-Attest': hdr, 'X-SA-Fp': w.__sahDefense.fingerprint(), 'X-SA-Ticket': ticket
+    } });
     assert.strictEqual(res.status, 200, JSON.stringify(res));
     assert(res.headers['set-cookie'].startsWith('my_sess='), res.headers['set-cookie']);
     const cookiePair = res.headers['set-cookie'].split(';')[0];
-    const again = g.handle({ method: 'GET', path: '/api', headers: { cookie: cookiePair } });
+    const again = g.handle({ ...request, headers: { cookie: cookiePair } });
     assert.strictEqual(again.status, 200);
     void captured;
   });

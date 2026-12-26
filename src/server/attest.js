@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Reference server for Sahanaz WebVM low-request anti-crawl attestation (Node).
- * Stateless token verification (Ed25519). Server recomputes risk score from client bits.
+ * Session tokens use Ed25519. Client telemetry is untrusted. In strict mode a
+ * trusted server component must authorize each new session with a one-use ticket.
  */
 const crypto = require('crypto');
 
@@ -59,7 +60,7 @@ function decodeAttestFull(header) {
   try {
     const s = String(header).replace(/-/g, '+').replace(/_/g, '/');
     const obj = JSON.parse(Buffer.from(s, 'base64').toString('utf8'));
-    if (!obj || typeof obj.b !== 'object') return null;
+    if (!obj || !obj.b || typeof obj.b !== 'object' || Array.isArray(obj.b)) return null;
     return obj;
   } catch (e) { return null; }
 }
@@ -111,6 +112,63 @@ function solvePow(nonce, difficulty) {
   }
 }
 
+function validSignal(payload, maxAge) {
+  return !!payload && typeof payload.r === 'string' && payload.r.length >= 16 &&
+    Number.isSafeInteger(payload.t) && Math.abs(Date.now() - payload.t) <= maxAge;
+}
+
+function digest(value) {
+  return crypto.createHash('sha256').update(value).digest('base64url');
+}
+
+function hasScope(scope) {
+  return typeof scope === 'string' && scope.trim().length > 0;
+}
+
+function requestBinding({ method, path, scope }) {
+  if (!hasScope(scope) || typeof method !== 'string' || !method.trim() ||
+      typeof path !== 'string' || !path.startsWith('/')) return null;
+  return digest(JSON.stringify([method.toUpperCase(), path, scope]));
+}
+
+// Synchronous check-and-delete is local to one guard. A cluster needs sticky
+// routing or a shared atomic store. Restarting a guard forgets pending tickets.
+function runtimeTickets(maxAge, limit) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid runtimeTicketLimit');
+  const pending = new Map();
+
+  // Trusted server API only. Call after independent application authentication.
+  // scope must come from the server session. Never expose an open ticket issuer.
+  function issue(request) {
+    const binding = requestBinding(request);
+    const { attestHeader } = request;
+    if (!binding || typeof attestHeader !== 'string' ||
+        !validSignal(decodeAttestFull(attestHeader), maxAge)) {
+      throw new TypeError('Expected method, path, authenticated scope and fresh attestHeader');
+    }
+    const now = Date.now();
+    if (pending.size >= limit) {
+      for (const [id, item] of pending) if (now >= item.expires) pending.delete(id);
+      if (pending.size >= limit) throw new Error('Runtime ticket capacity reached');
+    }
+    const ticket = crypto.randomBytes(32).toString('base64url');
+    pending.set(ticket, {
+      binding, signal: digest(attestHeader), expires: now + Math.min(maxAge, 60000)
+    });
+    return ticket;
+  }
+
+  function consume(key, request, signal) {
+    const item = pending.get(key);
+    if (!item) return false;
+    pending.delete(key);
+    return Date.now() < item.expires && item.binding === requestBinding(request) &&
+      item.signal === signal;
+  }
+
+  return { issue, consume };
+}
+
 function createGuard(opts = {}) {
   const keys = opts.keys || generateKeys();
   const privateKey = opts.privateKey || keys.privateKey;
@@ -125,11 +183,15 @@ function createGuard(opts = {}) {
   const cookieSuffix = `; Path=/; HttpOnly; SameSite=${opts.sameSite || 'Lax'}${opts.secure === false ? '' : '; Secure'}; Max-Age=${ttl}`;
   const headerName = opts.headerName || 'X-SA-Attest';
   const requireRuntimeProof = !!opts.requireRuntimeProof;
-  const maxAttestAgeMs = opts.maxAttestAgeMs || 90000;
+  const requireRuntimeSignal = requireRuntimeProof || !!opts.requireRuntimeSignal;
+  const maxAttestAgeMs = opts.maxAttestAgeMs ?? 90000;
+  if (requireRuntimeSignal && (!Number.isSafeInteger(maxAttestAgeMs) || maxAttestAgeMs < 1)) {
+    throw new RangeError('Invalid maxAttestAgeMs');
+  }
+  const tickets = requireRuntimeProof && runtimeTickets(maxAttestAgeMs, opts.runtimeTicketLimit ?? 4096);
   const bindFingerprint = !!opts.bindFingerprint;
   const fingerprintHeader = opts.fingerprintHeader || 'X-SA-Fp';
   const buckets = new Map();
-  const usedJti = new Set();
 
   function checkRate(key, limitPerMin = 120) {
     const now = Date.now();
@@ -139,11 +201,11 @@ function createGuard(opts = {}) {
     return b.count <= limitPerMin;
   }
 
-  // Parse "mac.diff" style simple challenge token -> reconstruct nonce string for verify
   function issueTokenForClaims(claims) { return signToken(privateKey, claims, ttl); }
 
   /**
-   * Pure request handler. Input: { method, path, headers, body }.
+   * Input: { method, path, headers, body, scope }. In strict mode the host
+   * derives scope from its own authenticated session on every request.
    * Returns { status, headers, body, decision }.
    */
   function handle(req) {
@@ -167,6 +229,9 @@ function createGuard(opts = {}) {
     }
 
     if (claims) {
+      if (requireRuntimeProof && (!hasScope(req.scope) || claims.runtimeScope !== digest(req.scope))) {
+        return { status: 403, headers: {}, body: { error: 'runtime_scope_required' }, decision: 'deny' };
+      }
       const policy = responsePolicy[riskLevel(claims.risk, riskThresholds)] || 'allow';
       if (policy === 'decoy') return { status: 200, headers: {}, body: { decoy: true, data: opts.decoyData || null }, decision: 'decoy', claims };
       if (policy === 'deny') return { status: 403, headers: {}, body: { error: 'forbidden' }, decision: 'deny', claims };
@@ -174,16 +239,13 @@ function createGuard(opts = {}) {
     }
 
     // No valid token: attest header present?
-    const rawAttest = decodeAttestFull(headers[headerName] || headers[headerName.toLowerCase()]);
+    const attestHeader = headers[headerName] || headers[headerName.toLowerCase()];
+    const rawAttest = decodeAttestFull(attestHeader);
     if (rawAttest) {
       const attest = rawAttest.b;
-      // Anti-LLM / anti-CDP: static-only analysis cannot produce a live runtime proof,
-      // fresh browser timestamp and matching environment fingerprint header.
-      if (requireRuntimeProof) {
-        const age = Date.now() - Number(rawAttest.t);
-        if (typeof rawAttest.r !== 'string' || rawAttest.r.length < 16 || !(age >= -maxAttestAgeMs && age <= maxAttestAgeMs)) {
-          return { status: 403, headers: {}, body: { error: 'runtime_proof_required' }, decision: 'deny' };
-        }
+      // Presence and freshness are telemetry checks only, never authorization.
+      if (requireRuntimeSignal && !validSignal(rawAttest, maxAttestAgeMs)) {
+        return { status: 403, headers: {}, body: { error: 'runtime_proof_required' }, decision: 'deny' };
       }
       if (bindFingerprint) {
         const fp = headers[fingerprintHeader] || headers[fingerprintHeader.toLowerCase()];
@@ -191,10 +253,19 @@ function createGuard(opts = {}) {
           return { status: 403, headers: {}, body: { error: 'fingerprint_mismatch' }, decision: 'deny' };
         }
       }
+      if (requireRuntimeProof) {
+        const ticket = headers['x-sa-ticket'] || headers['X-SA-Ticket'];
+        if (typeof attestHeader !== 'string' || !tickets.consume(ticket, req, digest(attestHeader))) {
+          return { status: 403, headers: {}, body: { error: 'runtime_ticket_required' }, decision: 'deny' };
+        }
+      }
       let score = computeServerScore(attest, weights); // server recomputes, ignores client score
       if (rawAttest.d) score = Math.max(score, riskThresholds.high); // client VM self-defense tripped
       const level = riskLevel(score, riskThresholds);
       if (level === 'high' || level === 'critical') {
+        if (requireRuntimeProof) {
+          return { status: 403, headers: {}, body: { error: 'forbidden' }, decision: 'deny' };
+        }
         const ch = issueChallenge(hmacKey, powDifficulty);
         return {
           status: 428,
@@ -204,7 +275,11 @@ function createGuard(opts = {}) {
           meta: { score }
         };
       }
-      const tok = issueTokenForClaims({ sid: crypto.randomBytes(6).toString('hex'), risk: score, fph: String(score) });
+      const tok = issueTokenForClaims({
+        sid: crypto.randomBytes(6).toString('hex'), risk: score,
+        fph: bindFingerprint ? rawAttest.fph : undefined,
+        runtimeScope: requireRuntimeProof ? digest(req.scope) : undefined
+      });
       return {
         status: 200,
         headers: { 'set-cookie': `${cookieName}=${tok}${cookieSuffix}` },
@@ -212,6 +287,11 @@ function createGuard(opts = {}) {
         decision: 'issued',
         token: tok
       };
+    }
+
+    // Neither anonymous access nor the legacy challenge can authorize a strict session.
+    if (requireRuntimeProof) {
+      return { status: 403, headers: {}, body: { error: 'runtime_ticket_required' }, decision: 'deny' };
     }
 
     // PoW retry
@@ -231,7 +311,9 @@ function createGuard(opts = {}) {
     return { status: 200, headers: {}, body: { ok: true, anonymous: true }, decision: 'anonymous' };
   }
 
-  return { handle, keys, publicKey, privateKey, solvePow };
+  const guard = { handle, keys, publicKey, privateKey, solvePow };
+  if (requireRuntimeProof) guard.issueRuntimeTicket = tickets.issue;
+  return guard;
 }
 
 function parseCookies(str) {
@@ -263,8 +345,8 @@ function createGuardFromConfig(cfg = {}, opts = {}) {
     powDifficulty: (p.pow && p.pow.baseDifficulty) || 12,
     risk: p.risk || undefined,
     response: p.response || undefined,
-    requireRuntimeProof: aa.enabled !== false && aa.requireRuntimeProof !== false,
-    maxAttestAgeMs: aa.maxAttestAgeMs || 90000,
+    requireRuntimeProof: cfg.defense?.enabled !== false && aa.enabled !== false && aa.requireRuntimeProof !== false,
+    maxAttestAgeMs: aa.maxAttestAgeMs ?? 90000,
     bindFingerprint: !!(t.bind && t.bind.fingerprint) && !!fpEnabled,
     fingerprintHeader: (p.fingerprintHeader && p.fingerprintHeader.name) || 'X-SA-Fp',
     tokenLimit: rl.perTokenPerMinute || 120,

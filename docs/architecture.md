@@ -48,6 +48,21 @@ HTML 处理使用 parse5 读取源码位置，按偏移插入脚本，保留文�
 
 核验只读。`checked` 是实际计算摘要的文件数，包含内容发生变化的文件，缺失项另列。清单用于核对文件内容，发布者签名由发行流程管理。浏览器端摘要实现与文件清单各自维护。
 
+## 函数统计
+
+`pack()` 返回 `coverage`。统计范围是已选脚本中进入 VM 分析的源函数，包含闭包与方法。未选脚本列在 `preservedScripts`，关闭 VM 时函数计数为零。`transformed` 计入至少生成一个 VM 定义的文件，`skipped` 也可能包含仅执行 AST 处理的文件。
+
+| 结果 | 解释 |
+| --- | --- |
+| `nested` | 实际生成内层定义 |
+| `single` | 生成单层定义，原因包括 `nested_disabled`、`async`、`generator`、`upvalue`、`nested_unsupported` |
+| `fallback` | 源函数保留原生执行，具体原因见 `reason` |
+| `skipped` | 筛选策略跳过的函数 |
+
+`total` 等于四类之和，`virtualized` 等于 `nested + single`。编译器为内部执行添加的辅助定义排除在统计之外。`coverage.functions` 的 `file` 为项目相对路径，行列均从 1 起算。`name` 可从赋值语句推断，`selectorName` 是筛选器实际使用的名称，未显式命名的函数可以显示为 `(anonymous)`。
+
+`coverage.dynamicScopeFiles` 列出含直接 `eval` 或 `with`、因此完整保留的脚本，包括只在顶层出现且源函数数为零的文件。`--fail-on-fallback` 在暂存阶段检查结果，CLI 的失败 JSON 会保留覆盖详情。报告描述静态编译决策，未测量用户运行时调用频率。
+
 ## 配置面板
 
 [本地 HTTP 服务](../src/panel/server.js)监听 `127.0.0.1`。`GET /api/state` 返回项目字段和解析结果，`POST /api/resolve` 用于预览。`POST /api/config` 比较文件版本，在同目录写入临时文件，替换前再次核对磁盘版本。发生冲突返回 409，原始文件暂时无法解析时也保留草稿。请求正文上限为 1 MiB。

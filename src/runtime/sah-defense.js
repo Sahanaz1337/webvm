@@ -386,7 +386,7 @@
     return selfFingerprint;
   }
 
-  // ---- 7. Anti-LLM runtime proof ----
+  // ---- 7. Untrusted client telemetry ----
   function liveDigest() {
     var s = '';
     try {
@@ -400,10 +400,9 @@
   function runtimeProof() {
     var a = opt('virtualDebug.antiLLM');
     if (!a || !a.enabled) return '';
-    var secret = a.buildSecret || '';
     var t = Date.now();
     var fp = fingerprint();
-    return hash([secret, state.bootRand, liveDigest(), fp, t, state.checks, Math.random()].join('|'));
+    return hash([state.bootRand, liveDigest(), fp, t, state.checks, Math.random()].join('|'));
   }
 
   // ---- 8. Workflow disruption / decoy results ----
@@ -458,7 +457,7 @@
       checks: state.checks,
       fingerprint: fingerprint(),
       liveDigest: liveDigest(),
-      hasRuntimeProof: opt('virtualDebug.antiLLM.enabled')
+      hasRuntimeSignal: opt('virtualDebug.antiLLM.enabled')
     };
   }
 

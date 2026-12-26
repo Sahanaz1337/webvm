@@ -126,7 +126,7 @@ function obfuscateAst(source, opts = {}) {
   }
 
   if (stringArray) {
-    const encoding = opts.stringEncoding || 'blake3-xof';
+    const encoding = opts.stringEncoding || 'xor-base64';
     const key = encoding === 'base64' ? 0 : (1 + Math.floor(Math.random() * 254));
     const strings = [];
     const indices = new Map();

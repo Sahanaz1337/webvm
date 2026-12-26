@@ -19,10 +19,25 @@ function field(option, dictionary) {
   const result = {
     title: label, description: label,
     type: type === 'enum' ? 'string' : type,
-    default: structuredClone(option.default)
+    'x-webvm-scope': option.scope
   };
+  if (option.scope === 'legacy') {
+    result.deprecated = true;
+    result.readOnly = true;
+    result.description += '\n' + dictionary.scope.legacy;
+    if (path === 'defense.virtualDebug.antiLLM.buildSecret') result.maxLength = 0;
+  } else {
+    result.default = structuredClone(option.default);
+    result.description += '\n' + dictionary.scope[option.scope];
+  }
   if (type === 'enum') {
-    result.enum = [...option.enum];
+    result.enum = [...option.enum, ...Object.keys(option.aliases || {})];
+    if (option.aliases) {
+      result['x-webvm-aliases'] = { ...option.aliases };
+      for (const [old, current] of Object.entries(option.aliases)) {
+        result.description += '\n' + old + ' → ' + current;
+      }
+    }
     const { enums } = dictionary;
     const names = enums[path] || enums[path.split('.').at(-1)] || enums[path.slice(0, path.lastIndexOf('.'))];
     if (names) {

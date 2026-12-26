@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { readProject, writeProject } = require('../config/project');
-const { resolveConfigObject } = require('../config/resolve');
+const { resolveProjectConfig, inactiveOptions } = require('../config/resolve');
 const { schema } = require('../config/validate');
 const { presets: profiles } = require('../../root/sahanaz1337/sah.profiles.json');
 const languages = new Map(['ZH_CN', 'TW_ZH', 'Eng'].map(locale =>
@@ -45,8 +45,8 @@ function createPanel(file) {
       }
       if (req.method === 'GET' && route === '/api/state') {
         const { cfg, revision } = readProject(file, true);
-        const resolved = resolveConfigObject(cfg);
-        return json(res, 200, { cfg, revision, resolved, schema, profiles, path: file,
+        const { resolved, diagnostics } = resolveProjectConfig(cfg);
+        return json(res, 200, { cfg, revision, resolved, diagnostics, inactive: inactiveOptions(resolved), schema, profiles, path: file,
           strength: resolved.strength, i18n: languages.get(resolved.locale) });
       }
       if (req.method === 'GET' && route === '/api/i18n') {
@@ -69,10 +69,10 @@ function createPanel(file) {
         if (res.writableEnded) return;
         try {
           const cfg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          const resolved = resolveConfigObject(cfg);
-          if (route === '/api/resolve') return json(res, 200, { ok: true, resolved });
+          const { resolved, diagnostics } = resolveProjectConfig(cfg);
+          if (route === '/api/resolve') return json(res, 200, { ok: true, resolved, diagnostics, inactive: inactiveOptions(resolved) });
           const revision = writeProject(file, cfg, req.headers['x-config-revision']);
-          json(res, 200, { ok: true, revision, resolved, path: file });
+          json(res, 200, { ok: true, revision, resolved, diagnostics, inactive: inactiveOptions(resolved), path: file });
         } catch (error) { fail(error); }
       });
     } catch (error) { fail(error); }

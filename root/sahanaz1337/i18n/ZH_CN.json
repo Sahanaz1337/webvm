@@ -10,27 +10,27 @@
     "target.mode": "接入方式",
     "target.includeScripts": "参与转换的脚本路径",
     "target.excludeScripts": "保留原样的脚本路径",
-    "shell.enabled": "启用外壳",
+    "shell.enabled": "允许生成文件清单",
     "shell.chunkEncryption.enabled": "启用分块加密",
     "shell.chunkEncryption.algorithm": "加密算法",
     "shell.chunkEncryption.keyDerivation": "密钥派生",
     "shell.chunkEncryption.segmentSize": "分段大小",
     "shell.chunkEncryption.rotatePerChunk": "逐块轮换密钥",
     "shell.loaderStub.enabled": "启用 loader stub",
-    "shell.loaderStub.inline": "内联到 HTML",
-    "shell.loaderStub.polymorphicPerBuild": "每次构建多态",
+    "shell.loaderStub.inline": "内联运行时脚本",
+    "shell.loaderStub.polymorphicPerBuild": "加入随机构建注释",
     "shell.loaderStub.minify": "压缩 stub",
-    "shell.integrity.enabled": "启用完整性校验",
+    "shell.integrity.enabled": "完整性清单",
     "shell.integrity.mode": "完整性模式",
     "shell.integrity.blockSize": "校验块大小",
     "shell.nestedVm.enabled": "启用嵌套 VM",
     "shell.nestedVm.functions": "嵌套 VM 函数列表",
     "shell.csp.mode": "CSP 模式",
     "vm.enabled": "启用 VM",
-    "vm.coverage": "VM 覆盖率",
+    "vm.coverage": "候选函数选取比例",
     "vm.scoreThreshold": "函数评分阈值",
     "vm.include": "强制包含",
-    "vm.exclude": "强制排除",
+    "vm.exclude": "排除根候选函数",
     "vm.nested.enabled": "启用嵌套虚拟化",
     "vm.nested.threshold": "嵌套阈值",
     "vm.isa.opcodeRandomization": "随机 opcode 映射",
@@ -177,10 +177,10 @@
     "defense.virtualDebug.fingerprint.headerName": "指纹请求头名",
     "defense.virtualDebug.decoyBytecode.enabled": "诱饵字节码",
     "defense.virtualDebug.decoyBytecode.decoyCount": "诱饵条数",
-    "defense.virtualDebug.antiLLM.enabled": "反 LLM/反 CDP 分析",
-    "defense.virtualDebug.antiLLM.requireRuntimeProof": "要求运行时证明",
-    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "证明有效期(ms)",
-    "defense.virtualDebug.antiLLM.buildSecret": "构建共享密钥",
+    "defense.virtualDebug.antiLLM.enabled": "浏览器信号",
+    "defense.virtualDebug.antiLLM.requireRuntimeProof": "要求服务端一次性票据",
+    "defense.virtualDebug.antiLLM.maxAttestAgeMs": "信号有效时间（毫秒）",
+    "defense.virtualDebug.antiLLM.buildSecret": "旧版字段（已停用）",
     "detectors.items.vmIntegrity.enabled": "vmIntegrity 检测器",
     "detectors.items.vmIntegrity.weight": "vmIntegrity 权重",
     "detectors.items.vmIntegrity.tier": "vmIntegrity 误报等级",
@@ -247,9 +247,8 @@
       "aes-128-ctr": "AES-128-CTR"
     },
     "ast.stringArray.encoding": {
-      "blake3-xof": "BLAKE3-XOF",
-      "base64": "Base64",
-      "rc4": "RC4"
+      "xor-base64": "XOR + Base64",
+      "base64": "Base64"
     },
     "ast.identifierRenaming.generator": {
       "hex": "十六进制",
@@ -257,7 +256,6 @@
     },
     "detectors.mode": {
       "score": "评分",
-      "block": "阻断",
       "off": "关闭"
     },
     "tier": {
@@ -284,5 +282,14 @@
       "session": "会话级",
       "request": "每请求"
     }
+  },
+  "scope": {
+    "legacy": "旧版保留项，当前忽略",
+    "metadata": "仅作描述或界面显示",
+    "server": "Node 服务端",
+    "project": "项目设置",
+    "shared": "浏览器与服务端",
+    "browser": "浏览器",
+    "build": "构建工具"
   }
 }
