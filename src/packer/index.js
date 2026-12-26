@@ -43,7 +43,7 @@ function render(build, output, options) {
   const summary = {
     files: plan.files, transformed: 0, virtualized: 0, skipped: [], manifest: Object.create(null),
     generated: [], warnings: [...plan.warnings], inPlace: plan.inPlace,
-    inputBytes: plan.inputBytes, outputBytes: 0
+    preservedScripts: plan.preservedScripts, inputBytes: plan.inputBytes, outputBytes: 0
   };
   let nextId = 1;
 
@@ -51,7 +51,7 @@ function render(build, output, options) {
     const srcPath = path.join(input, relPosix);
     const outPath = path.join(output, relPosix);
     if (action === 'copy' || action === 'keep') {
-      if (path.posix.extname(relPosix).toLowerCase() === '.js') summary.skipped.push(relPosix);
+      if (/\.m?js$/i.test(relPosix)) summary.skipped.push(relPosix);
       if (action === 'keep') continue;
     }
     staged.add(relPosix);

@@ -262,3 +262,95 @@ test('a second failure during rollback leaves the previous version available for
   }
   assert.equal(fs.readFileSync(path.join(recovery, 'previous/page'), 'utf8'), 'old');
 });
+
+test('nested .htm and mixed-case HTML entries keep correct relative paths before base tags', t => {
+  const { opts, output, write } = project(t);
+  const pages = ['index.htm', 'pages/a.HTM', 'pages/deep/入口.HtMl', 'pages/b.HTML'];
+  const html = '<!doctype html><head><meta charset=utf-8><base href="/app/"></head><body></body>';
+  for (const page of pages) write('dist/' + page, html);
+  const options = { ...opts, config: { strength: 'standard' } };
+  assert.ok(planBuild(options).entries.every(e => e.action === 'html'));
+  pack(options);
+  for (const page of pages) {
+    const result = fs.readFileSync(path.join(output, page), 'utf8');
+    const src = result.match(/<script src="([^"]+)"/)[1];
+    assert.equal(new URL(src, 'https://example.test/app/' + page).pathname, '/app/sah-runtime.js');
+    assert.ok(result.indexOf('<script') < result.indexOf('<base'));
+    assert.ok(result.indexOf('<meta') < result.indexOf('<script'));
+  }
+});
+
+test('HTML script deduplication respects types and normalized paths without dropping queries', () => {
+  const classic = '<script src="lib.js"></script>';
+  const mod = '<script type="module" src="lib.js"></script>';
+  const map = '<script type="importmap">{"imports":{}}</script>';
+  const data = '<script type="application/json" src="lib.js"></script>';
+  const head = '<head>' + map + data + '</head>';
+  const first = injectTags(head, mod);
+  assert.ok(first.indexOf(mod) > first.indexOf(map));
+  assert.equal(injectTags(first, mod), first);
+  const both = injectTags(first, classic);
+  assert.ok(both.includes(classic) && both.includes(mod) && both.includes(data));
+  const existing = '<script defer type="text/javascript" src=" ./unused/../lib.js "></script>';
+  assert.equal(injectTags(existing, classic), existing);
+  assert.ok(injectTags('<script src="lib.js?v=2"></script>', classic).includes(classic));
+  assert.ok(injectTags('<script type="text/template">hello</script>', '<script>hello</script>').includes('<script>hello</script>'));
+});
+
+test('script selection preserves unselected scripts, even if their syntax is unknown', t => {
+  const { opts, input, output, write } = project(t);
+  const target = { includeScripts: ['src\\**\\*.js', 'modules/*.mjs'], excludeScripts: ['src/**/vendor*.js'] };
+  const options = { ...opts, config: { target }, strict: true };
+  const source = 'export function add(a,b) {return a+b}';
+  write('dist/src/主.js', source);
+  write('dist/modules/test.mjs', source);
+  const untouched = ['src/vendor.js', 'src/a/vendor.min.js', 'other/app.js', 'other/esm.mjs'];
+  for (const file of untouched) write('dist/' + file, Buffer.from([13, 10, 0, 255, 64, 47]));
+  const plan = planBuild(options);
+  assert.deepEqual(plan.entries.filter(e => e.action === 'javascript').map(e => e.path), ['modules/test.mjs', 'src/主.js']);
+  assert.deepEqual([...plan.preservedScripts].sort(), untouched.sort());
+  const summary = pack(options);
+  assert.deepEqual(summary.preservedScripts, plan.preservedScripts);
+  assert.equal(summary.transformed, 2);
+  for (const file of untouched) {
+    assert.deepEqual(fs.readFileSync(path.join(output, file)), fs.readFileSync(path.join(input, file)));
+  }
+  assert.equal(verifyManifest(output, { strict: true }).ok, true);
+});
+
+test('default .mjs stays native and an unmatched explicit selection fails a strict build', t => {
+  const { opts, output, write, run } = project(t);
+  write('dist/app.mjs', 'export const value = 2;');
+  const plan = planBuild({ ...opts, config: {} });
+  assert.equal(plan.entries[0].action, 'copy');
+  write('sah.config.json', JSON.stringify({ target: { includeScripts: ['missing/**'] } }));
+  assert.match(run(1, 'build', '--dry-run', '--strict').warnings[0], /No JavaScript/);
+  assert.match(run(1, 'build', '--strict').errors[0], /includeScripts/);
+  assert.ok(!fs.existsSync(output));
+  for (const pattern of ['', '   ', '../a', 'a/../b', 'C:\\data', '!assets', '/absolute']) {
+    assert.throws(() => planBuild({ ...opts, config: { target: { includeScripts: [pattern] } } }), /includeScripts/);
+  }
+});
+
+test('a stale manifest cannot silently validate an earlier build after switching it off', t => {
+  const { opts, output, write, clean } = project(t);
+  pack(opts);
+  write('dist/new.js', '1');
+  assert.throws(() => pack({ ...opts, config: { strength: 'off' } }), /Stale sah-manifest/);
+  assert.deepEqual(fs.readdirSync(output), ['sah-manifest.json']);
+  assert.equal(verifyManifest(output, { strict: true }).ok, true);
+  clean();
+});
+
+test('publishing over two existing hard links installs independent files', t => {
+  const { opts, output, write, clean } = project(t);
+  write('dist/a', 'A');
+  write('dist/b', 'B');
+  write('dist-protected/a', 'original');
+  fs.linkSync(path.join(output, 'a'), path.join(output, 'b'));
+  pack(opts);
+  assert.equal(fs.readFileSync(path.join(output, 'a'), 'utf8'), 'A');
+  assert.equal(fs.readFileSync(path.join(output, 'b'), 'utf8'), 'B');
+  assert.equal(verifyManifest(output, { strict: true }).ok, true);
+  clean();
+});

@@ -8,6 +8,8 @@
     "output": "输出目录",
     "target.framework": "目标框架",
     "target.mode": "接入方式",
+    "target.includeScripts": "参与转换的脚本路径",
+    "target.excludeScripts": "保留原样的脚本路径",
     "shell.enabled": "启用外壳",
     "shell.chunkEncryption.enabled": "启用分块加密",
     "shell.chunkEncryption.algorithm": "加密算法",

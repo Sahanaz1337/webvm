@@ -27,13 +27,14 @@ function vite(root, options, build = { outDir: 'public/site' }) {
 }
 
 function webpack(root, options) {
-  let done;
+  let done, afterEmit;
   new WebvmPlugin({ logger: false, ...options }).apply({
     context: root,
-    hooks: { done: { tapAsync(name, hook) { done = hook; } } }
+    hooks: { afterEmit: { tap(name, hook) { afterEmit = hook; } }, done: { tapAsync(name, hook) { done = hook; } } }
   });
   return (stats = { compilation: { outputOptions: { path: 'public/site' } } }) => {
     const calls = [];
+    if (stats.compilation) afterEmit(stats.compilation);
     done(stats, (error, summary) => calls.push({ error, summary }));
     assert.equal(calls.length, 1, 'done must complete exactly once');
     if (calls[0].error) throw calls[0].error;
@@ -42,7 +43,11 @@ function webpack(root, options) {
 }
 
 const hooks = {
-  Vite: (root, options) => () => vite(root, options).closeBundle(),
+  Vite: (root, options) => () => {
+    const plugin = vite(root, options);
+    plugin.writeBundle.handler({});
+    return plugin.closeBundle();
+  },
   Webpack: webpack
 };
 
@@ -134,9 +139,11 @@ test('Vite skips failed and unwritten builds, then reloads configuration on rebu
   assert.equal(vite(root, {}, { write: false }).closeBundle(), undefined);
   write({ strength: 'off' });
   plugin.buildStart();
+  plugin.writeBundle.handler({});
   assert.equal(plugin.closeBundle().files, 1);
   write('invalid');
   plugin.buildStart();
+  plugin.writeBundle.handler({});
   assert.throws(() => plugin.closeBundle(), /sah\.config\.json/);
 });
 
@@ -148,4 +155,51 @@ test('Webpack skips failed compilations without touching existing files or readi
   assert.equal(run({ compilation: { errors: [new Error('failed')] } }), undefined);
   write({ strength: 'off' });
   assert.equal(run().files, 1);
+});
+
+test('Vite consumes successful writes only once and ignores partially emitted multi-output builds', t => {
+  const { root, dir, write } = project(t);
+  write({ strength: 'off', overrides: { 'shell.enabled': true, 'shell.integrity.enabled': true } });
+  const plugin = vite(root);
+  plugin.buildStart();
+  assert.equal(plugin.closeBundle(), undefined);
+  plugin.writeBundle.handler({ dir });
+  plugin.renderStart();
+  assert.equal(plugin.closeBundle(), undefined);
+  assert.deepEqual(fs.readdirSync(dir), ['index.html']);
+  plugin.buildStart();
+  plugin.writeBundle.handler({ dir });
+  plugin.writeBundle.handler({ dir });
+  assert.equal(plugin.closeBundle().files, 1);
+  assert.equal(plugin.closeBundle(), undefined);
+});
+
+test('Vite skips server environments, unwritten builds and ambiguous single-file destinations', t => {
+  const { root, dir, write } = project(t);
+  write('{');
+  for (const [build, context, output] of [
+    [{}, { environment: { config: { consumer: 'server' } } }, { dir }],
+    [{ write: false }, {}, { dir }],
+    [{}, {}, { file: path.join(dir, 'single.js') }]
+  ]) {
+    const plugin = vite(root, {}, build);
+    plugin.writeBundle.handler.call(context, output);
+    assert.equal(plugin.closeBundle(), undefined);
+  }
+});
+
+test('publishDir must be independent and unambiguous', t => {
+  const { root, dir, write } = project(t);
+  write({ strength: 'off' });
+  for (const hook of Object.values(hooks)) {
+    assert.throws(hook(root, { publishDir: 'public/site' }), /separate/);
+    assert.throws(hook(root, { publishDir: 'public/site/sub' }), /overlap/);
+    assert.throws(hook(root, { publishDir: ' ' }), /publishDir/);
+    assert.throws(hook(root, { publishDir: false }), /publishDir/);
+  }
+  const plugin = vite(root, { publishDir: 'published' });
+  plugin.writeBundle.handler({ dir });
+  plugin.writeBundle.handler({ dir: path.join(root, 'other') });
+  assert.throws(() => plugin.closeBundle(), /single build output/);
+  assert.equal(fs.existsSync(path.join(root, 'published')), false);
 });

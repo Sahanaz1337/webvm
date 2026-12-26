@@ -2,7 +2,7 @@
 
 // Use parser offsets to edit the original text once. Serializing a parsed tree
 // would rewrite doctypes, quoting, character references and line endings.
-function locate(source) {
+function locate(source, addingModule) {
   const { Parser } = require('parse5');
   class DocumentParser extends Parser {
     onStartTag(token) {
@@ -30,19 +30,44 @@ function locate(source) {
     // Preserve leading charset and other document metadata before scripts.
     at = node.sourceCodeLocation?.endOffset ?? at;
   }
+  if (addingModule) {
+    // A module must start after the document's import map.
+    for (const node of head?.childNodes || []) {
+      if (node.tagName === 'script' && scriptType(node) === 'importmap') {
+        at = node.sourceCodeLocation?.endOffset ?? at;
+      }
+    }
+  }
   at ??= body?.sourceCodeLocation?.startTag?.endOffset ?? parser.bodyOffset ??
     body?.childNodes[0]?.sourceCodeLocation?.startOffset ?? root.sourceCodeLocation?.startTag?.endOffset ??
     doc.childNodes.find(n => n.nodeName === '#documentType')?.sourceCodeLocation?.endOffset ?? 0;
   return { root, at };
 }
 
-function scriptKey(node) {
-  const src = node.attrs.find(attr => attr.name === 'src');
-  if (src) return 'src:' + src.value.replace(/^\.\//, '');
-  return 'inline:' + node.childNodes.map(child => child.value).join('');
+function scriptType(node) {
+  const value = node.attrs.find(attr => attr.name === 'type')?.value.trim().toLowerCase() || '';
+  if (!value || /^(?:text|application)\/(?:x-)?(?:java|ecma)script$/.test(value)) return 'classic';
+  return value;
 }
 
-function missingTags(root, tags) {
+function sourceKey(src) {
+  const value = src.trim();
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(value)) return value;
+  const split = value.search(/[?#]/);
+  const pathname = split < 0 ? value : value.slice(0, split);
+  const suffix = split < 0 ? '' : value.slice(split);
+  if (!pathname || pathname.includes('//')) return value;
+  return require('node:path').posix.normalize(pathname) + suffix;
+}
+
+function scriptKey(node) {
+  const src = node.attrs.find(attr => attr.name === 'src');
+  const key = src ? 'src:' + sourceKey(src.value) :
+    'inline:' + node.childNodes.map(child => child.value).join('');
+  return scriptType(node) + ':' + key;
+}
+
+function missingTags(root, tags, fragment) {
   const existing = new Set();
   const pending = [root];
   while (pending.length) {
@@ -54,7 +79,7 @@ function missingTags(root, tags) {
     if (node.childNodes) for (const child of node.childNodes) pending.push(child);
   }
   if (!existing.size) return tags;
-  const fragment = require('parse5').parseFragment(tags, { sourceCodeLocationInfo: true });
+
   let start = 0;
   let result = '';
   for (const node of fragment.childNodes) {
@@ -68,8 +93,10 @@ function missingTags(root, tags) {
 function injectTags(html, tags) {
   if (!tags) return html;
   const bom = html.startsWith('\uFEFF') ? 1 : 0;
-  const { at, root } = locate(html.slice(bom));
-  const missing = missingTags(root, tags);
+  const fragment = require('parse5').parseFragment(tags, { sourceCodeLocationInfo: true });
+  const addingModule = fragment.childNodes.some(n => n.tagName === 'script' && scriptType(n) === 'module');
+  const { at, root } = locate(html.slice(bom), addingModule);
+  const missing = missingTags(root, tags, fragment);
   if (!missing) return html;
   const offset = bom + at;
   return html.slice(0, offset) + (at ? '\n' : '') + missing + (at ? '' : '\n') + html.slice(offset);

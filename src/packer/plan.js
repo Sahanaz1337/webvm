@@ -47,6 +47,17 @@ function requirePath(dir, label) {
   return path.resolve(dir);
 }
 
+function scriptFilter({ includeScripts, excludeScripts }) {
+  if (!includeScripts.length && !excludeScripts.length) return (_, ext) => ext === '.js';
+  const picomatch = require('picomatch');
+  const matcher = patterns => picomatch(patterns.map(p => p.replace(/\\/g, '/')), {
+    dot: true, nonegate: true, noext: true, posixSlashes: true
+  });
+  const include = includeScripts.length ? matcher(includeScripts) : null;
+  const exclude = excludeScripts.length ? matcher(excludeScripts) : null;
+  return (name, ext) => (include ? include(name) : ext === '.js') && !exclude?.(name);
+}
+
 function prepareBuild(opts) {
   const config = resolveConfigObject(opts.config);
   const input = requirePath(opts.input, 'input');
@@ -74,6 +85,9 @@ function prepareBuild(opts) {
   if (vmEnabled) generated.push('sah-runtime.js');
   if (guardEnabled) generated.push('sah-guard.js');
   if (config.shell.enabled && config.shell.integrity.enabled) generated.push('sah-manifest.json');
+  if (previous.files.has('sah-manifest.json') && !generated.includes('sah-manifest.json')) {
+    throw new Error('Stale sah-manifest.json in output. Choose a clean directory or keep manifest generation enabled.');
+  }
   const written = new Set([...current.files.keys(), ...generated]);
   for (const name of written) {
     if (previous.directories.has(name)) throw new Error('File would replace a directory: ' + name);
@@ -87,16 +101,24 @@ function prepareBuild(opts) {
   }
 
   const entries = [];
+  const select = scriptFilter(config.target);
+  const preservedScripts = [];
   let inputBytes = 0;
   for (const [name, { size: bytes }] of current.files) {
     const ext = path.posix.extname(name).toLowerCase();
     let action = inPlace ? 'keep' : 'copy';
-    if (ext === '.js' && (vmEnabled || astEnabled)) action = 'javascript';
-    if (ext === '.html' && (vmEnabled || guardEnabled)) action = 'html';
+    if ((ext === '.js' || ext === '.mjs') && (vmEnabled || astEnabled)) {
+      if (select(name, ext)) action = 'javascript';
+      else preservedScripts.push(name);
+    }
+    if ((ext === '.html' || ext === '.htm') && (vmEnabled || guardEnabled)) action = 'html';
     inputBytes += bytes;
     entries.push({ path: name, bytes, action });
   }
-  const plan = { input, output, inPlace, files: entries.length, inputBytes, generated, entries, warnings };
+  if ((vmEnabled || astEnabled) && config.target.includeScripts.length && !entries.some(e => e.action === 'javascript')) {
+    warnings.push('No JavaScript files selected. Check target.includeScripts and target.excludeScripts.');
+  }
+  const plan = { preservedScripts, input, output, inPlace, files: entries.length, inputBytes, generated, entries, warnings };
   return { plan, config, vmEnabled, guardEnabled, astEnabled, src, dest, exists, previous };
 }
 
@@ -104,4 +126,4 @@ function planBuild(options) {
   return prepareBuild(options).plan;
 }
 
-module.exports = { planBuild, prepareBuild };
+module.exports = { planBuild, prepareBuild, physicalPath, inside };

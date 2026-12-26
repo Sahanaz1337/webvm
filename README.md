@@ -1,6 +1,6 @@
-# WebVM · 0.9.0
+# WebVM · 0.10.0
 
-WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.9.0 加入文件预览、构建失败回滚、产物体积限制和离线核验。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.10.0 支持按文件选择业务脚本、独立目录发布，以及多入口页面和动态分块。
 
 [配置与集成](docs/configuration.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
 
@@ -24,6 +24,24 @@ node bin/sah-pack.js verify --strict
 ```
 
 使用 `--config ../site/sah.config.json` 处理其他项目，输入和输出路径按配置文件所在目录解析。核验完成后，可从输出目录启动静态服务器，检查页面、路由和交互。
+
+## React 和 Vue 项目
+
+前端应用通常把框架、启动代码和业务分块一起放在构建目录里。下面的例子假设业务分块位于 `lazy/`，框架入口位于其他目录。先用 `build --dry-run --json` 检查实际文件名，再调整匹配范围。
+
+```json
+{
+  "strength": "standard",
+  "target": {
+    "includeScripts": ["lazy/**/*.js", "modules/**/*.mjs"],
+    "excludeScripts": ["**/vendor-*.js", "**/*.worker.js"]
+  }
+}
+```
+
+只有选中的脚本参与转换。其余脚本保留原始字节并列入 `preservedScripts`。省略筛选时沿用原有的 `.js` 处理方式。Vite 和 Webpack 用户可以加上插件选项 `publishDir: 'release'`，将本次处理结果与打包工具的输出分开。详见[脚本范围](docs/configuration.md#脚本范围)和[插件设置](docs/configuration.md#通过插件接入)。
+
+[浏览器回归](https://github.com/Sahanaz1337/webvm/tree/main/integration/browser)使用 Vite、Webpack 分别构建 React 和 Vue 的示例站点，在 Chromium、Firefox、WebKit 中检查五个档位。用例对动态业务分块执行转换，保留框架入口，检查首屏、样式、JSON 请求、路由与三次点击。
 
 ## 保留原文件并生成清单
 
@@ -68,7 +86,7 @@ WebVM 在同级临时目录准备产物。已有输出目录中的无关文件�
 从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.9.0.tgz
+npm install --save-dev /path/to/webvm-0.10.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```
@@ -77,7 +95,7 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 184 项配置、五档预设、三套翻译 |
+| [配置目录](root/sahanaz1337/) | 186 项配置、五档预设、三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |

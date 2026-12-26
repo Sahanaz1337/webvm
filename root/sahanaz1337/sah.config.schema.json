@@ -63,6 +63,16 @@
       ]
     },
     {
+      "path": "target.includeScripts",
+      "type": "array",
+      "default": []
+    },
+    {
+      "path": "target.excludeScripts",
+      "type": "array",
+      "default": []
+    },
+    {
       "path": "shell.enabled",
       "type": "boolean",
       "default": true

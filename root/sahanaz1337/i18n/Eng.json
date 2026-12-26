@@ -8,6 +8,8 @@
     "output": "Output dir",
     "target.framework": "Framework",
     "target.mode": "Integration",
+    "target.includeScripts": "Script paths to transform",
+    "target.excludeScripts": "Script paths to preserve",
     "shell.enabled": "Shell enabled",
     "shell.chunkEncryption.enabled": "Chunk encryption",
     "shell.chunkEncryption.algorithm": "Cipher",

@@ -22,10 +22,11 @@ function prune(created) {
   }
 }
 
-function unchangedFile(previous, current) {
+function unchangedFile(previous, current, movedLinks) {
   if (!previous || !current) return !previous && !current;
+  const ctime = movedLinks.get(previous.dev + ':' + previous.ino) ?? previous.ctimeMs;
   return current.isFile() && previous.dev === current.dev && previous.ino === current.ino &&
-    previous.size === current.size && previous.mtimeMs === current.mtimeMs && previous.ctimeMs === current.ctimeMs;
+    previous.size === current.size && previous.mtimeMs === current.mtimeMs && ctime === current.ctimeMs;
 }
 
 // Build next to the destination so publishing does not cross volumes.
@@ -36,6 +37,7 @@ function publishBuild(build, render) {
   const parent = path.dirname(dest);
   const created = [];
   const journal = [];
+  const movedLinks = new Map();
   let workspace;
   let preserve = false;
   let complete = false;
@@ -58,7 +60,7 @@ function publishBuild(build, render) {
         const saved = path.join(backup, name);
         createDirectories(path.dirname(target), created);
         const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-        if (!unchangedFile(previous.files.get(name), stat)) {
+        if (!unchangedFile(previous.files.get(name), stat, movedLinks)) {
           throw new Error('Output changed during build: ' + name);
         }
         const entry = { target, saved, moved: false, installed: false };
@@ -68,6 +70,8 @@ function publishBuild(build, render) {
           fs.mkdirSync(path.dirname(saved), { recursive: true });
           fs.renameSync(target, saved);
           entry.moved = true;
+          // Renaming one hard link can update ctime on the remaining aliases.
+          if (stat.nlink > 1) movedLinks.set(stat.dev + ':' + stat.ino, fs.lstatSync(saved).ctimeMs);
         }
         fs.renameSync(source, target);
         entry.installed = true;

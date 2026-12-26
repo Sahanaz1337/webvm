@@ -1,6 +1,6 @@
 'use strict';
 
-const { schema, reserved } = require('./validate');
+const { schema, reserved, validPattern } = require('./validate');
 
 const locales = schema.options.find(option => option.path === 'locale').enum;
 const descriptions = {
@@ -32,6 +32,9 @@ function field(option, dictionary) {
     }
   }
   if (type === 'array') result.items = { type: 'string' };
+  if (path === 'target.includeScripts' || path === 'target.excludeScripts') {
+    result.items.pattern = validPattern.source;
+  }
   if (type === 'integer') {
     result.minimum = Number.MIN_SAFE_INTEGER;
     result.maximum = Number.MAX_SAFE_INTEGER;

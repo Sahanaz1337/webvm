@@ -7,7 +7,9 @@
   "output": "dist-protected",
   "target": {
     "framework": "auto",
-    "mode": "cli"
+    "mode": "cli",
+    "includeScripts": [],
+    "excludeScripts": []
   },
   "shell": {
     "enabled": true,

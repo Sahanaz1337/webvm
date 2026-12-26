@@ -41,7 +41,14 @@ for (const locale of locales) {
       assert.deepEqual(node.enum, option.enum, path);
       assert.equal(node.minimum, min ?? (type === 'integer' ? Number.MIN_SAFE_INTEGER : undefined), path);
       assert.equal(node.maximum, max ?? (type === 'integer' ? Number.MAX_SAFE_INTEGER : undefined), path);
-      if (type === 'array') assert.deepEqual(node.items, { type: 'string' }, path);
+      if (type === 'array') {
+        if (path === 'target.includeScripts' || path === 'target.excludeScripts') {
+          assert.equal(node.items.type, 'string');
+          const pattern = new RegExp(node.items.pattern, 'u');
+          assert.ok(pattern.test('assets/**/*.js'));
+          assert.ok(!pattern.test('../dist/app.js'));
+        } else assert.deepEqual(node.items, { type: 'string' }, path);
+      }
       if (type === 'enum' && dictionary.enums[path]) {
         for (const key of option.enum) assert.ok(node.description.includes(dictionary.enums[path][key] ?? key) ||
           dictionary.enums[path][key] === key, path + '.' + key);

@@ -21,6 +21,8 @@ interface BuildInfo {
   files: number;
   inputBytes: number;
   generated: string[];
+  /** Script paths kept byte-for-byte by file selection when transformations are active. */
+  preservedScripts: string[];
   warnings: string[];
 }
 

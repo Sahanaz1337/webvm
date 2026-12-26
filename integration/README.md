@@ -1,8 +1,10 @@
-# Vite 与 Webpack 真实构建回归
+# WebVM 兼容性测试
 
-[返回项目首页](../README.md) · [配置与插件](../docs/configuration.md)
+[项目首页](../README.md) · [配置与插件](../docs/configuration.md)
 
-在仓库根目录运行以下命令。已安装根依赖时，直接执行后两行。使用 Node.js 18.20 或更新版本，安装时请保留开发依赖和当前平台的可选依赖。
+## 运行
+
+使用 Node.js 18.20 或更新版本。在仓库根目录运行下列命令。测试依赖由本目录的 [package-lock.json](package-lock.json) 单独锁定，安装时保留开发依赖和本机平台的可选依赖。
 
 ```sh
 npm ci
@@ -10,21 +12,30 @@ npm --prefix integration ci --ignore-scripts
 npm run test:integration
 ```
 
-先使用 TypeScript 5.9.3 严格检查[公开 API 示例](typecheck.ts)，再运行集成测试。[测试脚本](verify-plugins.mjs)从仓库源码加载两个插件，调用打包工具的生产构建接口。前端框架和打包工具由本目录的 [package-lock.json](package-lock.json) 单独锁定。临时项目生成在 `integration/dist/` 下，每个用例结束时清理自己的目录。
+该命令执行 [TypeScript 5.9.3 类型检查](typecheck.ts)和 Node 集成套件。Node 里的 Vite 模块测试使用 `--experimental-vm-modules` 读取原始 ESM 导出。业务项目使用 WebVM 时无需添加这个参数。
 
-## 覆盖范围
+## 构建与执行
 
-| 打包工具 | 前端框架 | 检查内容 |
-| --- | --- | --- |
-| Vite 6.4.6 | React 19.2.7、Vue 3.5.28 | 以 HTML 为入口，复制公共资源，输出分块与样式 |
-| Webpack 5.114.4 | React 19.2.7、Vue 3.5.28 | 使用原生 CSS 支持，以构建工具的资源接口输出 HTML 和二进制样本 |
+[示例项目](fixtures.mjs)使用 Vite 6.4.6 与 Webpack 5.114.4 分别构建 React 19.2.7 和 Vue 3.5.28。站点包含计数按钮、异步业务分块、CSS、源映射、中文文件名、JSON 请求和锚点路由。临时项目位于 `integration/dist/` 下，测试结束后清理。
 
-每个项目含中文计数按钮、动态导入的计数模块、CSS、源映射和带中文文件名的二进制样本。每组执行三次构建。
+| 套件 | 验证范围 |
+| --- | --- |
+| [基础构建](verify-plugins.mjs) | 比较原始构建和 `off` 产物字节。单独启用清单时，核对每个文件的 SHA-256，并检查体积上限和错误传递 |
+| [输出目标](verify-targets.mjs) | 重复发布和目录冲突预检。Vite 的 SSR、库、多输出、写入失败。Webpack 的 Node、Worker、库、内存输出、取消写入和哈希路径 |
+| [动态模块](verify-matrix.mjs) | 执行四种项目组合和五档配置生成的动态业务分块，逐项检查计数功能及回绕边界 |
+| [浏览器交互](browser/site.spec.mjs) | 在真实引擎中打开打包页面，检查首屏、样式、异步请求、路由、点击次数和分块下载次数 |
 
-1. 不加载 WebVM，记录该打包工具生成的文件列表和内容。
-2. 从项目根目录读取 `strength: "off"`，逐项比较相对路径和完整字节。
-3. 读取包含 BOM 的配置文件，用插件选项补充清单设置。核对新增的 `sah-manifest.json`，使用 Node.js 独立计算每个基准文件的 SHA-256，逐项比对清单并复核文件内容。使用 `verifyManifest` 严格核验结果。
+[五档样本](matrix.mjs)共用同一个基准项目。`target.includeScripts` 只选中 `lazy/` 下的动态业务分块，`vm.include` 显式选择 `increment`，使基础档也实际执行转换。每份开启转换的样本都断言该函数已转换、框架入口字节保持一致、清单严格核验通过。`off` 档验证原始模块不变。结果适用于这个文件选择策略。将整个框架或第三方依赖一并转换的应用需要单独验证。
 
-两个打包工具还会各执行三次预期失败的构建。设置 1 字节上限时应保留上游产物并取消清单写入。配置 JSON 损坏时应指出配置文件名。源模块缺失时应保留原始模块错误。整套测试共 8 项，包含 12 次正常构建和 6 次预期失败的构建。
+## 浏览器测试
 
-本套测试检查磁盘输出与错误传递。页面交互、浏览器渲染和其他转换档位的执行结果需另行验证。
+GitHub Actions 使用独立任务分别运行 Chromium、Firefox、WebKit。每个引擎打开 20 个页面，WebKit 使用 390 × 844 的视口。视口测试只检查该宽度下的页面行为。SSR 和库构建的测试验证插件会跳过这些任务。
+
+从仓库根目录安装集成依赖后，在 `integration/` 内执行下列命令。首次使用需要下载安装浏览器及平台依赖。
+
+```sh
+npx playwright install --with-deps chromium firefox webkit
+npm run test:browser
+```
+
+使用 `npm run test:browser -- --project=firefox` 可单独复测一个引擎。测试会临时构建样本站点，由 Vite 在回环地址提供，结束后关闭预览并清理目录。

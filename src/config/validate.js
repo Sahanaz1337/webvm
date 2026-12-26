@@ -21,6 +21,7 @@ const types = {
   array: Array.isArray,
   enum: (v, o) => o.enum.includes(v)
 };
+const validPattern = /^(?![!\/\\]|[a-zA-Z]:)(?!.*(?:^|[\/\\])\.\.(?:[\/\\]|$))(?=.*\S)[^\r\n\x00]+$/;
 const reserved = new Set(['version', 'locale', 'strength', 'overrides', '$schema']);
 
 function validateConfig(config) {
@@ -35,6 +36,11 @@ function validateConfig(config) {
     if ((option.min != null && value < option.min) || (option.max != null && value > option.max)) errors.push(label + ': out of range');
     if (option.type === 'array' && value.some(x => typeof x !== 'string')) {
       errors.push(label + ': expected an array of strings');
+    }
+    if (key === 'target.includeScripts' || key === 'target.excludeScripts') {
+      if (value.some(pattern => typeof pattern === 'string' && !validPattern.test(pattern))) {
+        errors.push(label + ': expected project-relative patterns, e.g. assets/**/*.js');
+      }
     }
     if ((key === 'input' || key === 'output') && !value.trim()) errors.push(label + ': empty path');
   }
@@ -69,4 +75,4 @@ function assertConfig(config) {
   }
 }
 
-module.exports = { assertConfig, validateConfig, schema, reserved };
+module.exports = { assertConfig, validateConfig, schema, reserved, validPattern };

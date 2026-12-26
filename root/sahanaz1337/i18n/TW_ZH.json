@@ -8,6 +8,8 @@
     "output": "輸出目錄",
     "target.framework": "目標框架",
     "target.mode": "接入方式",
+    "target.includeScripts": "參與轉換的指令碼路徑",
+    "target.excludeScripts": "保留原樣的指令碼路徑",
     "shell.enabled": "啟用外殼",
     "shell.chunkEncryption.enabled": "啟用分塊加密",
     "shell.chunkEncryption.algorithm": "加密演算法",

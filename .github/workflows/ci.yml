@@ -43,6 +43,31 @@ jobs:
       - run: npm --prefix integration ci --ignore-scripts
       - run: npm run test:integration
 
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            integration/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm --prefix integration ci --ignore-scripts
+      - name: Install test engine
+        working-directory: integration
+        run: npx --no-install playwright install --with-deps ${{ matrix.engine }}
+      - name: Check rendering, navigation, fetch and dynamic imports
+        working-directory: integration
+        run: npm run test:browser -- --project=${{ matrix.engine }}
+
   rust:
     runs-on: ubuntu-latest
     steps:

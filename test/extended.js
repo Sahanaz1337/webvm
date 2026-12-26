@@ -112,6 +112,7 @@ function execPacked(src, expr, opts = {}) {
     fs.writeFileSync(path.join(d, 'index.html'), '<html><head></head><body><script src="bundle.js"></script></body></html>');
     fs.writeFileSync(path.join(d, 'bundle.js'), 'function calc(a){ return a * 10 + 1; } window.calcRes = calc(5);');
     const plugin = webvm({ outDir: d, fullConfig: JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'root', 'sahanaz1337', 'sah.config.full.json'), 'utf8')), logger: false });
+    plugin.writeBundle.handler({ dir: d });
     plugin.closeBundle();
     const html = fs.readFileSync(path.join(d, 'index.html'), 'utf8');
     assert.strictEqual((html.match(/sah-runtime\.js/g) || []).length, 1);
@@ -131,9 +132,13 @@ function execPacked(src, expr, opts = {}) {
     fs.writeFileSync(path.join(d, 'index.html'), '<html><head></head><body><script src="app.js"></script></body></html>');
     fs.writeFileSync(path.join(d, 'app.js'), 'function f(a){ return a + 5; } window.r = f(2);');
     let cbErr = null;
+    const compilation = { outputOptions: { path: d } };
     const fakeCompiler = {
       context: d,
-      hooks: { done: { tapAsync(name, fn) { fn({ compilation: { outputOptions: { path: d } } }, (e) => { cbErr = e; }); } } }
+      hooks: {
+        afterEmit: { tap(name, fn) { fn(compilation); } },
+        done: { tapAsync(name, fn) { fn({ compilation }, (e) => { cbErr = e; }); } }
+      }
     };
     new WebvmPlugin({ logger: false }).apply(fakeCompiler);
     assert(!cbErr, cbErr && cbErr.message);

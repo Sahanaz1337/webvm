@@ -46,7 +46,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，覆盖 184 个选项和 180 个可覆盖路径。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，覆盖 186 个选项和 182 个可覆盖路径。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -65,6 +65,22 @@ sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
 数组字段使用 JSON 字符串数组。`vm.coverage`、`ast.controlFlowFlattening.threshold` 和 `ast.deadCode.rate` 使用 0 到 1 的数值。
+
+## 脚本范围
+
+`target.includeScripts` 与 `target.excludeScripts` 按构建目录里的相对文件名筛选，先包含再排除。被排除的文件不进入任何 JavaScript 转换步骤，仍计入体积和清单。HTML 引用处理由页面配置决定。
+
+| 配置 | 结果 |
+| --- | --- |
+| 两个数组为空或省略 | 处理所有 `.js`，保留 `.mjs` |
+| 只配置 `excludeScripts` | 从默认的 `.js` 范围中排除匹配项 |
+| `includeScripts: ["lazy/**/*.js"]` | 只处理 `lazy/` 及子目录中的 JS |
+| `includeScripts: ["**/*.mjs"]` | 只处理匹配的浏览器 ES 模块 |
+| 两项同时匹配 | 排除规则优先 |
+
+匹配区分大小写。写法使用 `/`，兼容 Windows 反斜杠。路径以输入目录为起点，支持 `*` 和 `**`。绝对路径、上级目录、空白模式和前缀 `!` 会报错。使用 `**/*` 也会选中 `.mjs`。模块化应用应按打包后的实际文件名配置，源码目录名可能在构建时改变。
+
+`build --dry-run --json` 返回文件动作和 `preservedScripts`。启用转换且包含规则最终未选中任何脚本时产生警告，严格模式会中止。文件被选中后，函数是否被转换仍取决于档位和函数选择设置。检查实际结果时请看 `transformed` 与 `virtualized`。在 `off` 档位下，仅设置路径不会启用转换。
 
 ## 在代码中调用
 
@@ -102,7 +118,7 @@ Vite 的 CommonJS 配置示例
 ```js
 const { webvm } = require('webvm/src/plugins/vite');
 module.exports = {
-  plugins: [webvm({ config: 'sah.config.json', strict: true, maxBytes: 10485760 })]
+  plugins: [webvm({ config: 'sah.config.json', publishDir: 'release', maxBytes: 10485760 })]
 };
 ```
 
@@ -111,17 +127,23 @@ Webpack 的 CommonJS 配置示例
 ```js
 const { WebvmPlugin } = require('webvm/src/plugins/webpack');
 module.exports = {
-  plugins: [new WebvmPlugin({ config: 'sah.config.json', strict: true, maxBytes: 10485760 })]
+  plugins: [new WebvmPlugin({ config: 'sah.config.json', publishDir: 'release', maxBytes: 10485760 })]
 };
 ```
 
-插件从 Vite 的 `root` 或 Webpack 的 `context` 解析相对路径。输出目录默认跟随打包工具，`outDir` 可覆盖它。Vite 在 `closeBundle`、Webpack 在 `done` 处理刚写到磁盘的产物。体积超限时 WebVM 报错并保留上游工具已写出的文件。内存文件系统和持续复用已处理文件的增量构建，可在落盘后使用独立目录的 CLI。
+插件从 Vite 的 `root` 或 Webpack 的 `context` 解析插件选项里的相对路径。默认读取构建工具实际写出的站点，`outDir` 可覆盖这个输入位置。建议将 WebVM 放在其他资源写入插件之后。各插件按自身钩子顺序运行，WebVM 的回滚范围仅包含它自己的文件操作。
+
+- `publishDir` 指定独立发布目录。适用于重复构建和保留上游原始产物。目录要与构建目录分离，不能互相嵌套。省略时原地处理，每次从新生成的站点开始。
+- Vite 在写入完成后记录实际目录，多次写到同一目录只处理一次。多个不同目录分别发布，独立检查体积与回滚。多目录构建请分别指定发布任务，单个 `publishDir` 只接受一个输入目录。SSR、库模式、未写盘的任务会跳过。
+- Webpack 读取本次已写出的路径，支持 `[fullhash]` 名称。Node、Worker、库目标、取消写入与内存构建会跳过。开发服务器可先输出到磁盘，再通过 CLI 处理。
+- 构建工具可能每次生成新的哈希文件名。普通模式保留发布目录内的旧文件并发出警告，清单仅覆盖本次产物。严格模式下，请为每个版本使用新发布目录。
 
 配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
 
-## 迁移到 0.9.0
+## 迁移到 0.10.0
 
-- 0.8.0 项目可沿用原有配置和文件清单，重新安装依赖后执行 `validate` 和 `build --dry-run`。
+- 0.8.0 和 0.9.0 项目可沿用原有配置和文件清单，重新安装依赖后执行 `validate` 和 `build --dry-run`。
 - CLI 推荐同级输入和输出目录。互相嵌套的目录、树中的符号链接、特殊文件和文件与目录重名会在写入前报错。路径内请使用可移植的文件名。
 - 输入根目录的 `sah-runtime.js`、`sah-guard.js`、`sah-manifest.json` 为保留名称。上次原地构建已生成这些文件时，请先重新生成原始站点。
+- 切换为关闭清单时，已有根清单会触发预检错误。选择新输出目录可保留原站点，避免沿用上一版摘要。
 - 旧输出中的无关文件保持原状并列入 `warnings`。切换配置或删除资源后，推荐在新版本目录里构建。临时空间与失败恢复步骤见[发布与恢复](architecture.md#发布与恢复)。

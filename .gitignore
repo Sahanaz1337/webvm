@@ -5,3 +5,5 @@ dist-protected/
 .DS_Store
 sah.config.json
 examples/rust-axum/target/
+integration/test-results/
+integration/playwright-report/
