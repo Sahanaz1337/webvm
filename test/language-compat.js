@@ -182,3 +182,23 @@ test('max build matches JavaScript values and exception classes', async t => {
   t.diagnostic(JSON.stringify({ files: fixtures.length, cases, compared, matched, total, nested, single, fallback, skipped }));
   assert.equal(compared, cases, 'not all inputs were evaluated');
 });
+
+test('a legitimate caller filename cannot replace the result in strong or max', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'webvm-caller-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, 'dist');
+  fs.mkdirSync(input);
+  fs.writeFileSync(path.join(input, 'preview.js'), 'globalThis.preview = function preview(n) { return n++; };');
+  for (const strength of ['strong', 'max']) {
+    const output = path.join(root, strength);
+    const result = pack({ input, output, config: { strength, vm: { include: ['preview'] } } });
+    assert.equal(result.virtualized, 1);
+    const runtime = new vm.Script(fs.readFileSync(path.join(output, 'sah-runtime.js'), 'utf8'));
+    const script = fs.readFileSync(path.join(output, 'preview.js'), 'utf8');
+    const ctx = load(script, runtime);
+    const call = filename => vm.runInContext('preview(4)', ctx, { filename, timeout: 5000 });
+    assert.equal(call('DebuggerPanel.js'), 4, strength + ' preview');
+    assert.equal(ctx.__sahDefense.state.hits.stackFrame, true, 'diagnostic still reported');
+    assert.equal(call('Dashboard.js'), 4, strength + ' later call');
+  }
+});

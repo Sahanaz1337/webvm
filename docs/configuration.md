@@ -143,6 +143,7 @@ module.exports = {
 
 ## 迁移到 0.12.0
 
+`strong` 和 `max` 的 `defense.vmSelfDefense.stackValidation.mode` 默认设为 `report`，避免合法调用方的文件名改变业务结果。已显式指定其他响应策略的项目会保留原设置。
 1. 用 `validate --json` 检查原文件。8 个服务端字段恢复解析，面板迁移时会保留这些字段及其覆盖值。旧项目在 0.11 已经保存清理结果时，只能从原配置或版本历史找回自定义值。默认值和档位值可以直接用 `plan --json` 查看。
 2. 查看[服务端接入](attestation.md)。`strong` 和 `max` 默认绑定 IP 网段，`max` 还绑定宿主提供的边缘标记。0.10 完整模板的 `protocol.token.bind.ua` 为 `true`，沿用该文件会启用 User-Agent 绑定。新模板默认为 `false`。需要固定与模板相同的值时，将点路径写入 `overrides`。
 3. 在所有档位中，合并后的 `protocol.pow.baseDifficulty` 必须小于或等于 `protocol.pow.maxDifficulty`。严格模式下，挑战相关设置在 `inactive` 内列出。启用挑战的兼容模式升级时，需要重新申请尚未完成的挑战。

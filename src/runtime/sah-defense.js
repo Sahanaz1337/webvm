@@ -1,6 +1,6 @@
 /* Sahanaz WebVM layered anti-LLM / anti-CDP self-defense runtime.
- * Pure JS (browser + Node). All checks are config-driven and fail-open for real users:
- * normal execution never trips them; tampering / instrumentation / static-only analysis does.
+ * Browser and Node. Heuristics can match legitimate scripts and user actions.
+ * In particular a caller filename can appear in an error stack.
  */
 (function (root) {
   'use strict';
