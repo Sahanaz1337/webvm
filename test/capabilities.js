@@ -193,17 +193,19 @@ test('max reports actual nested, single and native functions with source positio
   const opts = project(t, {
     'one.js': 'function add(x){return x+1}\nfunction field(x){return x.id}',
     'two.js': 'function largest(a){return Math.max(...a)}',
+    'three.js': 'function* entries(){yield 1}\nfunction copy(o){return {...o}}',
     'vendor.js': 'function ignored(){return 2}'
   }, { strength: 'max', target: { excludeScripts: ['vendor.js'] } });
   const summary = pack(opts);
   const c = summary.coverage;
-  assert.deepEqual([c.total, c.nested, c.single, c.fallback, c.skipped], [3, 1, 1, 1, 0]);
-  assert.equal(summary.virtualized, 2);
+  assert.deepEqual([c.total, c.nested, c.single, c.fallback, c.skipped], [5, 3, 1, 1, 0]);
+  assert.equal(summary.virtualized, 4);
   assert.deepEqual(summary.preservedScripts, ['vendor.js']);
   assert.deepEqual(c.functions.map(fn => [fn.file, fn.line, fn.column, fn.status]), [
-    ['one.js', 1, 1, 'nested'], ['one.js', 2, 1, 'single'], ['two.js', 1, 1, 'fallback']
+    ['one.js', 1, 1, 'nested'], ['one.js', 2, 1, 'nested'],
+    ['three.js', 1, 1, 'single'], ['three.js', 2, 1, 'fallback'], ['two.js', 1, 1, 'nested']
   ]);
-  assert.equal(c.functions[2].reason, 'spread');
+  assert.equal(c.functions[3].reason, 'spread');
   assert.ok(verifyManifest(opts.output).ok);
 });
 
@@ -226,7 +228,7 @@ test('dynamic scope preserves exact source and observable JavaScript results in 
 });
 
 test('CLI and plugin reject native fallback before replacing existing files, selector skips are distinct', t => {
-  const opts = project(t, { 'app.js': 'function invoke(f,x){return f(...x)}' });
+  const opts = project(t, { 'app.js': 'function invoke(f,x){return [...x]}' });
   fs.mkdirSync(opts.output);
   const target = path.join(opts.output, 'app.js');
   fs.writeFileSync(target, 'previous');
@@ -284,18 +286,19 @@ test('plan separates conditional options from effective values and file-based re
   for (const path of Object.keys(off.inactive)) assert.ok(!off.scopes.legacy.includes(path));
 });
 
-test('native argument spread retains receiver, iterable order and argument count', t => {
+test('nested argument spread retains receiver, iterable order and argument count', t => {
   const source = [
     'function invoke(object, values) { return object.accept(1, ...values, 4); }',
     'globalThis.result = invoke(globalThis.host, globalThis.values);'
   ].join('\n');
   const opts = project(t, { 'call.js': source });
   const summary = pack(opts);
-  assert.equal(summary.coverage.functions[0].reason, 'spread');
-  assert.equal(fs.readFileSync(path.join(opts.output, 'call.js'), 'utf8'), source);
+  assert.equal(summary.coverage.functions[0].status, 'nested');
+  assert.notEqual(fs.readFileSync(path.join(opts.output, 'call.js'), 'utf8'), source);
   assert.deepEqual(summary.coverage.dynamicScopeFiles, []);
   const host = { name: 'receiver', accept(...values) { return [this.name, ...values]; } };
-  const context = vm.createContext({ host, values: new Set([2, 3]) });
+  const context = vm.createContext({ host, values: new Set([2, 3]), TextEncoder, TextDecoder, atob, btoa });
+  vm.runInContext(fs.readFileSync(path.join(opts.output, 'sah-runtime.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(opts.output, 'call.js'), 'utf8'), context);
   assert.deepEqual(context.result, ['receiver', 1, 2, 3, 4]);
 });
@@ -305,4 +308,15 @@ test('published field inventory stays in sync with schema, labels and defaults',
   const page = fs.readFileSync(path.resolve(__dirname, '../docs/options.md'), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(reference(), page);
   for (const key of options.keys()) assert.equal(page.split('| `' + key + '` |').length, 2, key);
+});
+
+test('strict fallback gate reports native scope operations even after entering the inner VM', t => {
+  const opts = project(t, { 'calc.js': 'function calc(n) { const fee = 3; return eval("n + fee"); }' });
+  const summary = pack(opts);
+  assert.equal(summary.coverage.nested, 1);
+  assert.equal(summary.coverage.functions[0].nativeScope, 'direct_eval');
+  const previous = fs.readFileSync(path.join(opts.output, 'sah-runtime.js'));
+  assert.throws(() => pack({ ...opts, failOnFallback: true }), e =>
+    e.coverage.nested === 1 && e.errors.includes('calc.js: dynamic scope'));
+  assert.deepEqual(fs.readFileSync(path.join(opts.output, 'sah-runtime.js')), previous);
 });

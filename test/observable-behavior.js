@@ -214,7 +214,8 @@ test('max build preserves observable JavaScript behavior', async t => {
           assert.deepEqual(failure(generated.subject, value), failure(original.subject, value));
         }
       }
-      if (['spread', 'direct-eval', 'with'].includes(check.fixture)) assert.equal(read(output), read(input));
+      assert.notEqual(read(output), read(input));
+      assert.ok(result.coverage.functions.filter(fn => fn.file === file).every(fn => fn.status === 'nested'));
       subtest.diagnostic(result.coverage.functions.filter(fn => fn.file === file)
         .map(fn => fn.name + '=' + fn.status).join(', '));
     });

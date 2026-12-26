@@ -50,8 +50,21 @@ test('max uses eight independent synchronous instances and fuses real instructio
   const after = stats();
   assert.deepEqual(after.calls, Array(8).fill(2));
   assert.equal(after.busy, 0);
+  assert.deepEqual(after.engines.map(e => e.id), [0, 1, 2, 3, 4, 5, 6, 7]);
+  for (const e of after.engines) {
+    assert.equal(e.decodedPrograms, 1);
+    assert.equal(e.cacheHits, 1);
+    assert.equal(e.calls, 2);
+    assert.ok(e.instructions > 0);
+  }
+  after.engines[0].fused.fill(-1);
+  assert.ok(stats().engines[0].fused.every(n => n >= 0));
   assert.equal(after.overflow, 0);
-  assert.equal(after.fusedPairs, 48);
+  assert.equal(Object.values(after.nested)[0].name, 'invoice');
+  assert.ok(after.fusedPairs > 0);
+  const single = build(t, { 'vm.nested.enabled': false });
+  for (let i = 0; i < 16; i++) assert.equal(single.invoice({ price: 20, qty: i, discount: 2 }), 20 * i - 2);
+  assert.equal(single.stats().fusedPairs, 48);
   after.calls[0] = 12345;
   assert.equal(stats().calls[0], 2);
   t.diagnostic(JSON.stringify(stats()));
@@ -133,8 +146,11 @@ test('fusion on and off agree on side effects, throws, return values and excepti
     assert.equal(plus(4), 5);
     assert.equal(plus('5'), '51');
     assert.equal(stats().superOps, enabled);
-    if (enabled) assert.ok(stats().fusedPairs > 3);
-    else assert.equal(stats().fusedPairs, 0);
+    const totals = stats().engines.reduce((sum, engine) =>
+      sum.map((count, i) => count + engine.fused[i]), [0, 0, 0, 0]);
+    assert.equal(totals.reduce((a, b) => a + b, 0), stats().fusedPairs);
+    if (enabled) assert.ok(totals.every(n => n > 0));
+    else assert.deepEqual(totals, [0, 0, 0, 0]);
   }
 });
 

@@ -28,6 +28,8 @@ export interface FunctionDecision {
   status: 'nested' | 'single' | 'fallback' | 'skipped';
   reason: string;
   detail?: string;
+  /** Original realm is required for a direct call or an outer name lookup. */
+  nativeScope?: 'direct_eval' | 'with';
 }
 
 export interface FunctionCoverage {

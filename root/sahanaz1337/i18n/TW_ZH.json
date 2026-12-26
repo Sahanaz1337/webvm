@@ -34,7 +34,7 @@
     "vm.nested.enabled": "啟用巢狀虛擬化",
     "vm.nested.threshold": "巢狀閾值",
     "vm.isa.opcodeRandomization": "隨機 opcode 對映",
-    "vm.isa.enginePoolSize": "同一直譯器可重複使用的執行個體數",
+    "vm.isa.enginePoolSize": "同步直譯器引擎池大小",
     "vm.isa.metamorphic": "變形引擎",
     "vm.isa.handlerVariants": "依參數個數區分的函式呼叫路徑數",
     "vm.isa.handlerDecoys": "誘餌 handler",

@@ -1,8 +1,12 @@
-# WebVM · 0.14.0
+# WebVM · 0.15.0
 
-WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.14.0 修复了方法读取顺序、字符串自增和 BigInt 自增自减。固定样本中，38 组输入与原生结果一致，17 个函数中 9 个嵌套执行、5 个单层执行、3 个保留原生代码。[实测记录](docs/verification.md)列出了每个未进入嵌套执行的函数及原因。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.15.0 扩充了嵌套解释器的语法支持。固定样本的 17 个函数都执行了内层指令，38 组输入均与原生结果一致。其中 2 个函数还依赖原生词法作用域。详见[逐函数实测](docs/verification.md)。
 
 [配置与集成](docs/configuration.md) · [字段索引](docs/options.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
+
+## 从 0.14 升级
+
+请同步部署脚本和运行时。`build --json` 中的 `coverage.functions[].nativeScope` 标出依赖宿主作用域的操作。`__sah.executionStats().nested` 提供各函数的实际执行次数和内层指令数。`--fail-on-fallback` 仍会拦截含动态作用域的脚本。见[升级说明](docs/configuration.md#迁移到-0150)。
 
 ## 从 0.13 升级
 
@@ -18,7 +22,7 @@ WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HT
 
 使用 [Node 服务端示例](docs/attestation.md)时，`strong` 与 `max` 现在要求宿主提供可信的 `clientIp`，`max` 还要求稳定的 `edgeFingerprint`。签票、首次请求和后续会话都需要这些值。严格模式需要服务端单次票据。静态打包无需这些请求参数。
 
-`max` 选择全部符合筛选规则的根候选函数。实际转换情况由源码决定。`build --json` 中的 `coverage` 列出嵌套、单层、原生回退和策略跳过。直接 `eval` 与 `with` 涉及动态作用域，整份脚本按原字节保留。调用处展开参数仍走原生执行路径。详见[迁移与兼容性](docs/configuration.md#迁移到-0120)。
+`max` 选择全部符合筛选规则的根候选函数。实际转换情况由源码决定。`build --json` 中的 `coverage` 列出嵌套、单层、原生回退和策略跳过。内层支持部分调用参数展开及受限的动态作用域操作。未支持的动态作用域脚本按原字节保留。详见[迁移与兼容性](docs/configuration.md#迁移到-0150)。
 
 ## 从仓库运行
 
@@ -103,7 +107,7 @@ WebVM 在同级临时目录准备产物。已有输出目录中的无关文件�
 从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.14.0.tgz
+npm install --save-dev /path/to/webvm-0.15.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```

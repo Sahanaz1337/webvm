@@ -1,6 +1,23 @@
-# WebVM 0.14.0 实测记录
+# WebVM 0.15.0 实测记录
 
-[首页](../README.md) · [配置迁移](configuration.md#迁移到-0140) · [服务端接入](attestation.md) · [字段索引](options.md)
+[首页](../README.md) · [配置迁移](configuration.md#迁移到-0150) · [服务端接入](attestation.md) · [字段索引](options.md)
+
+## 0.15.0 的复核结果
+
+[固定样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-fixtures.js)与 [0.14.0](https://github.com/Sahanaz1337/webvm/tree/142c00e5d56120e89df37dbbd3a1ba902c2aea30) 相同。每次在独立上下文执行原生和打包脚本。测试同时比对函数名称、执行次数、内层指令计数和原生结果。仅靠构建报告中的标记无法通过测试。
+
+| 项目 | 0.14.0 | 0.15.0 |
+| --- | ---: | ---: |
+| 源函数 | 17 | 17 |
+| 进入内层 | 9（52.94%） | 17（100%） |
+| 仅执行单层 | 5 | 0 |
+| 整个函数回退原生 | 3 | 0 |
+| 策略跳过 | 0 | 0 |
+| 原生结果或异常类型一致 | 38/38 | 38/38 |
+
+17 个函数中有 15 个无需原生词法操作，2 个含 `nativeScope` 标记。`subtotal` 的直接求值和 `lookup` 的外层名称读取需要宿主支持。`--fail-on-fallback` 仍拦截这两份脚本。上表按实际进入内层的源函数计数，只代表这组样本。
+
+Node 18、20、22、24 每版通过 252 项检查。另有 22 项集成测试。参见[执行路径测试](https://github.com/Sahanaz1337/webvm/blob/main/test/language-compat.js)、[额外输入](https://github.com/Sahanaz1337/webvm/blob/main/test/native-edge.js)和[浏览器对照](https://github.com/Sahanaz1337/webvm/blob/main/integration/browser/language.spec.mjs)。
 
 ## 0.14.0 的复核结果
 
@@ -27,35 +44,35 @@
 | 两个实例发生三层重入 | 临时分配 1 次，内部抛出的对象保持身份，外层正常返回 52 |
 | 单个实例复用 | 两个闭包保持独立，异常后可以复用，异步函数和生成器挂起时占用 0 |
 
-## 8 个函数的行为对照
+## 0.15.0 新进入内层的 8 个函数
 
 [原始样本](https://github.com/Sahanaz1337/webvm/blob/main/test/language-fixtures.js)中 `account` 与 `add` 共用同一文件。8 个函数合计 7 份脚本、13 组原有输入，额外的[行为测试](https://github.com/Sahanaz1337/webvm/blob/main/test/observable-behavior.js)按函数单独核对。浏览器测试将原生脚本与产物放在两个独立的页面中。
 
-| 函数 | 构建路径与原因 | 对照结果 |
+| 函数 | 内层操作 | 对照结果 |
 | --- | --- | --- |
-| `invoice` | 单层，`MemberExpression` 读取订单属性 | 属性读取和数值转换顺序相同。Node 中 `null` 和 `undefined` 的异常消息与原生一致 |
-| `account` | 单层，`FunctionExpression` 创建闭包 | 多次创建的闭包各自保留状态 |
-| `add` | 单层，`upvalue` 捕获外层的 `start` | 函数名为 `add`，`length` 为 1，转换失败后仍保留原来的值 |
-| `quote` | 单层，`async` 需要暂停和恢复 | 微任务顺序为 `m1, 5, m2, m3`，拒绝原因保留对象身份，thenable 的 `then` 只读取一次 |
-| `validate` | 单层，`ThrowStatement` 抛出异常 | 负数抛出 `RangeError`，对象与负零原样返回 |
-| `peak` | 原生，`spread` 在调用处展开迭代器 | 自定义迭代器先完成取值再进行数值转换，抛错时保留原异常 |
-| `subtotal` | 原生，`direct_eval` 动态读取局部变量 | 直接 `eval` 读取参数与局部变量，数值和字符串结果分别为 `10` 和 `'82'` |
-| `lookup` | 原生，`with` 动态查找名称 | `with` 保留继承属性的接收对象与 `Symbol.unscopables` 语义 |
+| `invoice` | 读取属性并按顺序执行乘减运算 | 属性读取和数值转换顺序相同。Node 中 `null` 和 `undefined` 的异常消息与原生一致 |
+| `account` | 创建捕获共享变量的闭包 | 多次创建的闭包各自保留状态 |
+| `add` | 读取并更新捕获的 `start` | 函数名为 `add`，`length` 为 1，转换失败后仍保留原来的值 |
+| `quote` | 在 `await` 处暂停并恢复原栈 | 微任务顺序为 `m1, 5, m2, m3`，拒绝原因保留对象身份，thenable 的 `then` 只读取一次 |
+| `validate` | 分支判断、构造和抛出异常 | 负数抛出 `RangeError`，对象与负零原样返回 |
+| `peak` | 读取方法、展开迭代器、保留接收对象和调用顺序 | 自定义迭代器先完成取值再进行数值转换，抛错时保留原异常 |
+| `subtotal` | 初始化局部常量，由原生 `eval` 执行字面量表达式 | 直接 `eval` 读取参数与局部变量，数值和字符串结果分别为 `10` 和 `'82'` |
+| `lookup` | 检查属性、屏蔽标记及原词法环境 | `with` 保留继承属性的接收对象与 `Symbol.unscopables` 语义 |
 
-三个回退样本均逐字节保留。以上结果只描述这些具体输入和断言。
+附加测试覆盖闭包重入、两次异步暂停、迭代器中途抛错、宿主禁止字符串求值、替换 `eval`、Proxy 访问顺序、缺失名称及可变外层绑定。未支持的动态作用域脚本另有原始字节对照。
 
 ## 旧版 max 的 8 项预设
 
 对照 [0.10.0 预设](https://github.com/Sahanaz1337/webvm/blob/aa6416b9dd3242bb76d25ecde2c7b0a68b40d8c8/root/sahanaz1337/sah.profiles.json)和 [0.11.0 预设](https://github.com/Sahanaz1337/webvm/blob/25d89cf1ef7e7fdd4a9734b3f3af260ffd9b549c/root/sahanaz1337/sah.profiles.json)，有 8 项赋值从 `max` 移除。0.12.0 恢复其中 3 项。0.13.0 接入其中 2 项执行设置。0.14.0 为 2 个字段提供了限定用途，旧的随机处理器和全局假结果模式均未实现。下表中的请求测试使用 Node 参考服务端。
 
-| 字段 | 0.10.0 值 | 0.14.0 实测或状态 |
+| 字段 | 0.10.0 值 | 0.15.0 实测或状态 |
 | --- | --- | --- |
 | `protocol.token.bind.ipPrefix` | `true` | 同网段通过，跨网段拒绝。缺少地址时拒绝签票。覆盖 IPv4、IPv6 和 IPv4 映射地址 |
 | `server.edgeFingerprint.enabled` | `true` | 宿主标记缺失时拒绝签票，标记变更时拒绝首次请求和后续 Cookie 请求 |
 | `protocol.pow.maxDifficulty` | `28` | 通过上限校验，越界则配置解析失败。严格模式下不发挑战，兼容模式才使用挑战难度 |
-| `vm.isa.enginePoolSize` | `8` | 同一解释器的 8 个同步执行实例，分别复用操作栈和局部存储 |
-| `vm.isa.handlerVariants` | `8` | 按实参数量分成 8 条调用路径 |
-| `vm.isa.superOps` | `true` | 支持 4 种相邻指令的运行时合并 |
+| `vm.isa.enginePoolSize` | `8` | 8 个同步引擎轮换执行 16 次，每个独立解码一次、复用缓存一次，均执行了指令 |
+| `vm.isa.handlerVariants` | `8` | 仅有按实参数量区分的 8 条调用路径，原定的随机处理器变体未实现 |
+| `vm.isa.superOps` | `true` | 四种相邻指令合并均有独立计数，关闭后四项均为零 |
 | `defense.response` | `decoy` | 支持全局诊断，`max` 使用 `report`，旧值产生迁移提示 |
 | `defense.vmSelfDefense.workflowDisruption.mode` | `disrupt` | 旧键，未实现此模式 |
 
@@ -101,7 +118,7 @@
 
 ```sh
 npm ci
-node --test test/language-compat.js test/observable-behavior.js test/execution.js test/call-semantics.js test/client-diagnostics.js test/panel-ui.js
+node --test test/language-compat.js test/observable-behavior.js test/native-edge.js test/execution.js test/call-semantics.js test/client-diagnostics.js test/panel-ui.js
 npm test
 npm --prefix integration ci --ignore-scripts
 npm run test:integration

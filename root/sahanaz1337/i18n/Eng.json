@@ -34,7 +34,7 @@
     "vm.nested.enabled": "Nested virtualization",
     "vm.nested.threshold": "Nested threshold",
     "vm.isa.opcodeRandomization": "Opcode randomization",
-    "vm.isa.enginePoolSize": "Reusable execution instances per interpreter",
+    "vm.isa.enginePoolSize": "Synchronous interpreter engine pool size",
     "vm.isa.metamorphic": "Metamorphic engines",
     "vm.isa.handlerVariants": "Function call paths by argument count",
     "vm.isa.handlerDecoys": "Decoy handlers",

@@ -33,16 +33,16 @@ test('coverage distinguishes actual nested execution, single and unsupported syn
   const { coverage, definitions } = inspect(source, { nestedVM: true });
   assert.deepEqual(coverage.functions.map(f => [f.name, f.status, f.reason]), [
     ['add', 'nested', 'nested_enabled'],
-    ['item', 'single', 'nested_unsupported'],
-    ['request', 'single', 'async'],
+    ['item', 'nested', 'nested_enabled'],
+    ['request', 'nested', 'nested_enabled'],
     ['values', 'single', 'generator'],
-    ['factory', 'single', 'nested_unsupported'],
-    ['captured', 'single', 'upvalue'],
-    ['maximum', 'fallback', 'spread']
+    ['factory', 'nested', 'nested_enabled'],
+    ['captured', 'nested', 'nested_enabled'],
+    ['maximum', 'nested', 'nested_enabled']
   ]);
   const item = coverage.functions[1];
   assert.deepEqual([item.line, item.column], [2, 14]);
-  assert.match(item.detail, /MemberExpression/);
+  assert.deepEqual(definitions.filter(d => !d.nested).map(d => d.name), ['values']);
   assert.ok(definitions.every(d => !('decision' in d) && !('coverage' in d)));
 });
 
@@ -72,9 +72,9 @@ test('the result counts emitted closures even if the selector chose only the roo
   const { coverage } = inspect('function owner(x){ return function inner(){return x} }', {
     selector: { include: ['owner'] }, nestedVM: true
   });
-  assert.equal(coverage.single, 2);
+  assert.equal(coverage.nested, 2);
   assert.equal(coverage.skipped, 0);
-  assert.equal(coverage.functions[1].reason, 'upvalue');
+  assert.equal(coverage.functions[1].reason, 'nested_enabled');
 });
 
 test('rolled-back closure definitions are not counted as converted', () => {
@@ -158,4 +158,35 @@ test('unsupported private methods respect deliberate zero selection', () => {
   assert.equal(coverage.fallback, 0);
   assert.equal(coverage.skipped, 1);
   assert.equal(coverage.functions[0].reason, 'selector_coverage');
+});
+
+test('dynamic scope and spread outside the supported subset retain a working native body', () => {
+  for (const [source, reason] of [
+    ['function run(src) { return eval(src); }', 'direct_eval'],
+    ['function run(x) { return eval("x = 2"); }', 'direct_eval'],
+    ['function run(x) { return eval("this"); }', 'direct_eval'],
+    ['function run(x) { with (x) { return y + z; } }', 'with'],
+    ['function* run(xs) { return Math.max(...xs); }', 'spread']
+  ]) {
+    const result = inspect(source, { nestedVM: true });
+    assert.equal(result.count, 0);
+    assert.equal(result.coverage.functions[0].reason, reason);
+    if (result.dynamicScope) assert.equal(result.code, source);
+    else assert.equal(vm.runInNewContext(result.code + '; run([9, 4]).next().value'), 9);
+  }
+});
+
+test('lexical operations require nested execution and keep the surrounding source intact', () => {
+  const prefix = '// original\r\nglobalThis.compute = function compute(p) ';
+  const suffix = ';\r\n// end\r\n';
+  const source = prefix + '{ const cost = 8; return eval("p * cost"); }' + suffix;
+  const disabled = inspect(source, { nestedVM: false });
+  assert.equal(disabled.code, source);
+  for (const opts of [{ nestedVM: true }, { nestedVM: true, selector: { include: ['compute'] } }]) {
+    const result = inspect(source, opts);
+    assert.equal(result.coverage.nested, 1);
+    assert.equal(result.coverage.functions[0].nativeScope, 'direct_eval');
+    assert.ok(result.code.startsWith(prefix));
+    assert.ok(result.code.endsWith(suffix));
+  }
 });

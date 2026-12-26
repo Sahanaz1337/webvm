@@ -48,21 +48,21 @@ function shufflePerm(n, decoys) {
 
 // ---------------- inner mini VM for nestedVM (VM-in-VM) ----------------
 
-const MINI_SRC = `function sahMiniVM(code, K, args) {
-  var slots = [];
+// Compiled once as bytecode. The driver advances this frame synchronously
+// until it encounters a real await, retaining the caller's Promise schedule.
+const MINI_SRC = `async function sahMiniVM(code, K, env) {
+  var slots = env.cells;
   var stack = [];
-  var n = args.length;
-  var i = 0;
-  while (i < n) { slots[i] = args[i]; i = i + 1; }
   var pc = 0;
   while (true) {
     var op = code[pc];
     var a = code[pc + 1];
     var b = code[pc + 2];
     pc = pc + 3;
+    env.stats.steps = env.stats.steps + 1;
     if (op === 1) { stack.push(K[a]); }
-    else if (op === 2) { stack.push(slots[a]); }
-    else if (op === 3) { slots[a] = stack.pop(); }
+    else if (op === 2) { stack.push(slots[a].v); }
+    else if (op === 3) { slots[a].v = stack.pop(); }
     else if (op === 4) { b = stack.pop(); a = stack.pop(); stack.push(a + b); }
     else if (op === 5) { b = stack.pop(); a = stack.pop(); stack.push(a - b); }
     else if (op === 6) { b = stack.pop(); a = stack.pop(); stack.push(a * b); }
@@ -79,50 +79,89 @@ const MINI_SRC = `function sahMiniVM(code, K, args) {
     else if (op === 17) { stack.push(!stack.pop()); }
     else if (op === 18) { stack.push(-stack.pop()); }
     else if (op === 19) {
-      var current = slots[a];
+      var current = slots[a].v;
       var previous;
       if (b & 1) { previous = current++; } else { previous = current--; }
-      slots[a] = current;
+      slots[a].v = current;
       stack.push((b & 2) ? current : previous);
     }
     else if (op === 20) { pc = a; }
     else if (op === 21) { if (!stack.pop()) { pc = a; } }
     else if (op === 22) { if (stack.pop()) { pc = a; } }
+    else if (op === 23) { stack.pop(); }
+    else if (op === 24) { stack.push(stack.pop()[K[a]]); }
+    else if (op === 25) { b = stack.pop(); stack.push(stack.pop()[b]); }
+    else if (op === 26) { stack.push(env.readGlobal(K[a])); }
+    else if (op === 27) { stack.push(env.close(a, K[b], slots)); }
+    else if (op === 28) { throw stack.pop(); }
+    else if (op === 29) { stack.push(await stack.pop()); }
     else if (op === 30) { return stack.pop(); }
+    else if (op === 31) { stack.push([]); }
+    else if (op === 32) { b = stack.pop(); stack[stack.length - 1].push(b); }
+    else if (op === 33) { b = stack.pop(); env.expand(stack[stack.length - 1], b); }
+    else if (op === 34) {
+      var values = stack.pop();
+      var callee = stack.pop();
+      var receiver;
+      if (a === 1) { receiver = stack.pop(); } else { receiver = undefined; }
+      stack.push(env.invoke(a, callee, receiver, values));
+    }
+    else if (op === 35) { stack.push(stack[stack.length - 1]); }
+    else if (op === 36) { stack.push(undefined); }
+    else if (op === 37) { stack.push(env.scope(slots)); }
+    else if (op === 38) {
+      var scope = env.box(stack.pop());
+      var key = K[a];
+      var found = key in scope;
+      if (found) {
+        var blocked = scope[env.unscopables];
+        if (blocked !== null && (typeof blocked === 'object' || typeof blocked === 'function')) {
+          if (blocked[key]) { found = false; }
+        }
+      }
+      if (found) { stack.push(scope[key]); }
+      else { stack.push(env.scope()); }
+    }
+    else { throw new Error('Unknown inner instruction'); }
     if (pc < 0 || pc >= code.length) { return undefined; }
   }
 }`;
 
 const MBIN = { '+': 4, '-': 5, '*': 6, '/': 7, '%': 8, '<': 9, '>': 10, '<=': 11, '>=': 12, '==': 13, '!=': 14, '===': 15, '!==': 16 };
 
-function collectMiniVars(s, em) {
-  if (!s || typeof s !== 'object') return;
-  if (s.type === 'FunctionExpression' || s.type === 'FunctionDeclaration' || s.type === 'ArrowFunctionExpression') return;
-  if (s.type === 'VariableDeclarator') {
-    if (s.id.type !== 'Identifier') fail('mini destructure');
-    if (!em.slots.has(s.id.name)) em.slots.set(s.id.name, em.slotCount++);
-  }
-  for (const k of Object.keys(s)) {
-    if (k === 'loc' || k === 'start' || k === 'end') continue;
-    const v = s[k];
-    if (Array.isArray(v)) v.forEach((x) => collectMiniVars(x, em));
-    else if (v && typeof v === 'object' && v.type) collectMiniVars(v, em);
-  }
-}
-
 class MiniEmitter {
-  constructor(node) {
-    this.node = node;
+  constructor(em) {
+    this.outer = em;
+    this.node = em.node;
     this.code = [];
     this.consts = [];
-    this.slots = new Map();
-    this.slotCount = 0;
-    for (const p of node.params) {
+    this.slots = new Map(em.slots);
+    if (new Set(this.node.params.map(p => p.name)).size !== this.node.params.length) fail('mini duplicate param');
+    for (const p of this.node.params) {
       if (p.type !== 'Identifier') fail('mini param');
-      this.slots.set(p.name, this.slotCount++);
     }
-    collectMiniVars(node.body, this);
-    if (this.slotCount >= 30) fail('mini slots');
+    for (const [name, index] of em.upIndexMap) this.slots.set(name, em.slotCount + index);
+  }
+  member(e, method) {
+    if (e.optional || t.isSuper(e.object) || t.isPrivateName(e.property)) fail('mini member');
+    this.expr(e.object);
+    if (method) this.e(35);
+    if (e.computed) { this.expr(e.property); this.e(25); }
+    else this.e(24, this.k(e.property.name));
+  }
+  call(e) {
+    const construct = t.isNewExpression(e);
+    const method = !construct && t.isMemberExpression(e.callee);
+    if (e.optional || t.isSuper(e.callee) || t.isImport(e.callee)) fail('mini call');
+    if (method) this.member(e.callee, true);
+    else this.expr(e.callee);
+    this.e(31);
+    for (const arg of e.arguments) {
+      const spread = t.isSpreadElement(arg);
+      this.expr(spread ? arg.argument : arg);
+      this.e(spread ? 33 : 32);
+    }
+    this.e(34, construct ? 2 : method ? 1 : 0);
   }
   k(v) { const i = this.consts.length; this.consts.push(v); return i; }
   e(op, a = 0, b = 0) { this.code.push(op, a, b); return this.code.length - 3; }
@@ -142,6 +181,16 @@ class MiniEmitter {
       // in a loop, so an empty return cannot observe a previous expression.
       case 'ExpressionStatement': this.discard(s.expression); break;
       case 'BlockStatement': for (const x of s.body) this.stmt(x); break;
+      case 'WithStatement':
+        if (!this.outer.scopePlan || this.outer.scopePlan.kind !== 'with') fail('mini with');
+        this.expr(s.object);
+        this.e(38, this.k(this.outer.scopePlan.name));
+        this.e(30);
+        break;
+      case 'ThrowStatement':
+        this.expr(s.argument);
+        this.e(28);
+        break;
       case 'ReturnStatement':
         if (s.argument) this.expr(s.argument);
         this.e(30);
@@ -185,14 +234,31 @@ class MiniEmitter {
   }
   discard(expression) {
     this.expr(expression);
-    // The first slot beyond declared bindings is never read by source code.
-    this.e(3, this.slotCount);
+    this.e(23);
   }
   expr(e) {
     switch (e.type) {
+      case 'StringLiteral':
+      case 'BooleanLiteral':
       case 'NumericLiteral': this.e(1, this.k(e.value)); break;
+      case 'NullLiteral': this.e(1, this.k(null)); break;
+      case 'MemberExpression': this.member(e, false); break;
+      case 'AwaitExpression': this.expr(e.argument); this.e(29); break;
+      case 'FunctionExpression': {
+        const child = this.outer.closures.get(e);
+        if (!child) fail('mini closure');
+        this.e(27, child.id, this.k(child.specs));
+        break;
+      }
+      case 'NewExpression':
+      case 'CallExpression':
+        if (this.outer.scopePlan && this.outer.scopePlan.call === e) this.e(37);
+        else this.call(e);
+        break;
       case 'Identifier':
         if (this.slots.has(e.name)) this.e(2, this.slots.get(e.name));
+        else if (e.name === 'undefined') this.e(36);
+        else if (this.outer.globalNames.has(e.name)) this.e(26, this.k(e.name));
         else fail('mini id');
         break;
       case 'BinaryExpression': {
@@ -262,6 +328,7 @@ class Emitter {
     this.slotCount = 0;
     this.paramUnpack = [];
     this.cellSlots = new Set();
+    this.closures = new Map();
     this.upNames = [];
     this.upIndexMap = new Map();
     this.globalNames = new Set();
@@ -426,6 +493,9 @@ class Emitter {
       CatchClause(p) {
         if (p.node.param) self.collectPatternNames(p.node.param, (nm) => self.declare(nm, 'let'));
       },
+      CallExpression(p) {
+        if (p.node.arguments.some(arg => t.isSpreadElement(arg))) self.hasSpreadCall = true;
+      },
       ReferencedIdentifier(p) {
         const b = p.scope.getBinding(p.node.name);
         if (!b && p.node.name !== 'arguments' && p.node.name !== 'undefined') self.globalNames.add(p.node.name);
@@ -454,6 +524,17 @@ class Emitter {
 
   compileBody() {
     this.prepare();
+    // Some constructs have only an inner lowering. Never emit a dummy outer
+    // call or claim a successful conversion after a failed inner compilation.
+    if (this.scopePlan || (this.hasSpreadCall && this.nestedVMEnabled && !this.node.generator && !this.parent)) {
+      try {
+        this.inner = new MiniEmitter(this).run();
+        return this;
+      } catch (error) {
+        if (!(error instanceof Unsupported)) throw error;
+        fail(this.scopePlan ? this.scopePlan.kind : 'spread');
+      }
+    }
     for (const u of this.paramUnpack) {
       if (u.rest) { this.op(OPS.REST_ARGS, u.restIndex); this.op(OPS.STORE_LOCAL, u.tmp); }
       else if (u.defaultNode) {
@@ -499,6 +580,7 @@ class Emitter {
     });
     this.allDefs.push(childMeta);
     const specs = childEm.upNames.map((nm) => this.resolveUpForChild(nm));
+    this.closures.set(fnNode, { id: cid, specs });
     this.op(OPS.CLOSURE, cid, specs.length);
     for (const [k, idx] of specs) { this.code.push(k, idx); }
   }
@@ -979,12 +1061,11 @@ function buildMeta(em, id, opts) {
 
   let singleReason, detail;
   if (!opts.nestedVM) singleReason = 'nested_disabled';
-  else if (meta.isAsync) singleReason = 'async';
   else if (meta.isGenerator) singleReason = 'generator';
-  else if (em.upNames.length) singleReason = 'upvalue';
+  else if (em.upNames.length && !em.parent) singleReason = 'upvalue';
   else {
     try {
-      const mini = new MiniEmitter(em.node).run();
+      const mini = em.inner || new MiniEmitter(em).run();
       meta.nested = { code: mini.code, consts: mini.consts };
       const shell = [OPS.PUSH_UNDEF, OPS.RET];
       meta.code = blake3Mask(shell, meta);
@@ -995,10 +1076,12 @@ function buildMeta(em, id, opts) {
     }
   }
   // Keep reporting separate from the emitted runtime definitions.
+  if (em.inner && !meta.nested) fail(em.scopePlan ? em.scopePlan.kind : 'spread');
   const decision = meta.nested
     ? { status: 'nested', reason: 'nested_enabled' }
     : { status: 'single', reason: singleReason };
   if (detail) decision.detail = detail;
+  if (em.scopePlan) decision.nativeScope = em.scopePlan.kind;
   em.outcomes.set(meta, { node: em.node, decision });
   return meta;
 }
@@ -1044,6 +1127,61 @@ function hasDynamicScope(source) {
     if (scopeReason(node)) found = true;
   });
   return found;
+}
+
+// Only isolated functions with simple bindings can share a lexical operation
+// with the original realm. Keep arbitrary code strings, writes, nested scopes
+// and mixed scripts entirely native. In particular never run eval at build time.
+function lexicalPlan(p, program) {
+  const node = p.node;
+  if (program.body.length !== 1 || node.async || node.generator ||
+      !(p.isFunctionDeclaration() || p.isFunctionExpression()) ||
+      p.scope.hasBinding('__sah', true)) return null;
+  const names = new Set();
+  for (const param of node.params) {
+    if (!t.isIdentifier(param) || ['eval', 'arguments'].includes(param.name) || names.has(param.name)) return null;
+    names.add(param.name);
+  }
+  const body = node.body.body;
+  const tail = body.at(-1);
+  if (body.length === 1 && t.isWithStatement(tail) && t.isIdentifier(tail.object) &&
+      names.has(tail.object.name)) {
+    const items = t.isBlockStatement(tail.body) ? tail.body.body : [tail.body];
+    if (items.length !== 1 || !t.isReturnStatement(items[0]) || !t.isIdentifier(items[0].argument)) return null;
+    const id = items[0].argument;
+    return { kind: 'with', name: id.name, callback: t.arrowFunctionExpression([], t.cloneNode(id)) };
+  }
+  if (!t.isReturnStatement(tail) || scopeReason(tail.argument) !== 'direct_eval') return null;
+  const call = tail.argument;
+  if (call.arguments.length !== 1 || !t.isStringLiteral(call.arguments[0])) return null;
+
+  function readOnly(e) {
+    if (t.isIdentifier(e)) return names.has(e.name);
+    if (t.isNumericLiteral(e) || t.isStringLiteral(e) || t.isBooleanLiteral(e) || t.isNullLiteral(e)) return true;
+    return t.isBinaryExpression(e) && Object.hasOwn(MBIN, e.operator) && readOnly(e.left) && readOnly(e.right);
+  }
+
+  const cells = p.scope.generateUidIdentifier('cells');
+  const locals = [];
+  for (const statement of body.slice(0, -1)) {
+    if (!t.isVariableDeclaration(statement, { kind: 'const' })) return null;
+    for (const decl of statement.declarations) {
+      if (!t.isIdentifier(decl.id) || !readOnly(decl.init) ||
+          names.has(decl.id.name) || ['eval', 'arguments'].includes(decl.id.name)) return null;
+      const slot = t.memberExpression(t.cloneNode(cells), t.numericLiteral(names.size), true);
+      const value = t.memberExpression(slot, t.identifier('v'));
+      locals.push(t.variableDeclaration('const', [t.variableDeclarator(t.cloneNode(decl.id), value)]));
+      names.add(decl.id.name);
+    }
+  }
+  try {
+    if (!readOnly(parser.parseExpression(call.arguments[0].value))) return null;
+  } catch { return null; }
+  // The original direct call is retained so a changed eval binding, source
+  // restrictions and exceptions are still handled by the caller's JS engine.
+  const callback = t.arrowFunctionExpression([cells],
+    t.blockStatement([...locals, t.returnStatement(t.cloneNode(call))]));
+  return { kind: 'direct_eval', call, callback };
 }
 
 function reportName(p) {
@@ -1165,9 +1303,9 @@ function compileSource(source, opts = {}) {
 
   // Compile inner-most last? We compile each root with recursive closure compilation; mark descendants done as they are emitted.
   for (const p of selectedCandidates) {
-    // Direct eval and with can observe lexical bindings beyond the containing
-    // function. Keep this entire source file native, including unselected scopes.
-    if (dynamicScope) {
+    const scopePlan = dynamicScope && opts.nestedVM && records.size === 1 &&
+      scopeSites.size === 1 && scopeSites.has(p.node) && lexicalPlan(p, ast.program);
+    if (dynamicScope && !scopePlan) {
       records.get(p.node).decision = { status: 'fallback', reason: scopeSites.get(p.node) || 'dynamic_scope' };
       continue;
     }
@@ -1185,6 +1323,7 @@ function compileSource(source, opts = {}) {
         nestedVM: opts.nestedVM,
         doneSet: done
       });
+      em.scopePlan = scopePlan;
       em.compile();
       const id = idRef.next++;
       const meta = buildMeta(em, id, {
@@ -1198,7 +1337,7 @@ function compileSource(source, opts = {}) {
       allDefs.length = beforeDefs;
       if (!(e instanceof Unsupported)) throw e;
       const failedNode = e.failedNode || p.node;
-      const reason = e.message === 'spread' ? 'spread' : 'unsupported_syntax';
+      const reason = scopeSites.get(failedNode) || (e.message === 'spread' ? 'spread' : 'unsupported_syntax');
       const detail = e.message.replace(/^duplicate declaration .+$/, 'duplicate declaration');
       records.get(failedNode).decision = { status: 'fallback', reason, detail };
       if (failedNode !== p.node) {
@@ -1212,8 +1351,8 @@ function compileSource(source, opts = {}) {
     const node = item.node;
     const em = item.em;
     const meta = item.meta;
-    // Strip pattern/default params from wrapper so destructuring/defaults run once (inside VM)
-    node.params = node.params.map((_, i) => t.identifier('__warg' + i));
+    // Preserve simple original bindings used by the lexical callbacks.
+    if (!em.scopePlan) node.params = node.params.map((_, i) => t.identifier('__warg' + i));
     const upCells = t.arrayExpression(em.upNames.map((nm) =>
       t.objectExpression([t.objectProperty(t.identifier('v'), t.identifier(nm))])
     ));
@@ -1223,11 +1362,18 @@ function compileSource(source, opts = {}) {
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
       t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
     ]);
+    if (em.scopePlan) execCall.arguments.push(t.booleanLiteral(false), em.scopePlan.callback);
+    const originalBody = node.body;
     node.body = node.async && !node.generator
       ? asyncFunctionBody(em, execCall)
       : t.blockStatement([
         t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
       ]);
+    if (em.scopePlan) {
+      node.body.directives = originalBody.directives;
+      // Replace only this body. Preserve the surrounding file and comments.
+      source = source.slice(0, originalBody.start) + generate(node.body).code + source.slice(originalBody.end);
+    }
   }
 
   // Only committed definitions count. A closure emitted by a selected parent

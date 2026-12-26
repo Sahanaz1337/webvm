@@ -34,7 +34,7 @@
     "vm.nested.enabled": "启用嵌套虚拟化",
     "vm.nested.threshold": "嵌套阈值",
     "vm.isa.opcodeRandomization": "随机 opcode 映射",
-    "vm.isa.enginePoolSize": "同一解释器的可复用执行实例数",
+    "vm.isa.enginePoolSize": "同步解释器引擎池大小",
     "vm.isa.metamorphic": "变形引擎",
     "vm.isa.handlerVariants": "按参数个数区分的函数调用路径数",
     "vm.isa.handlerDecoys": "诱饵 handler",

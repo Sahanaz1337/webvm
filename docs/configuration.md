@@ -141,6 +141,21 @@ module.exports = {
 
 配置层按 `fullConfig`、文件、`config` 对象、`fullOverride` 顺序合并，后层覆盖前层，嵌套对象递归合并，数组整体替换。`config` 为字符串时指定文件，`configPath` 优先。仅传 `config` 对象时直接使用对象。省略二者会尝试读取项目根目录的配置。`strict`、`failOnFallback`、`maxBytes`、`logger` 属于插件选项。`logger: false` 可关闭常规日志。
 
+## 迁移到 0.15.0
+
+脚本和运行时需同时更新。`max` 的 8 个同步解释器引擎依次接收调用，各自维护执行栈、局部变量、解码缓存和运行统计。`__sah.executionStats().engines` 中的 `decodedPrograms`、`cacheHits` 和 `instructions` 可用于核对每个引擎实际处理过的程序与指令。超出池容量的重入调用、异步函数和生成器使用独立引擎。
+
+`coverage.functions` 给出构建路径，`__sah.executionStats().nested` 给出实际执行次数。`calls` 统计进入内层的调用，`steps` 统计读取的内层指令，`nativeScopeCalls` 统计回到原词法环境的次数。`nativeScope` 字段表示函数在构建时保留了以下操作。
+
+| 字段值 | 适用形式 | 交给宿主的操作 |
+| --- | --- | --- |
+| `direct_eval` | 单独脚本中的同步函数，简单形参、可选的只读常量声明，最后直接返回对固定表达式的 `eval` | 原生直接求值，沿用该页面的求值权限与当时的 `eval` 绑定 |
+| `with` | 单独脚本中的同步函数，`with` 对象来自形参，内部只返回一个名称 | 对象没有提供可见属性时，读取原作用域中的同名变量 |
+
+原生作用域操作会保留在 `dynamicScopeFiles` 中。`--fail-on-fallback` 对这些脚本仍生效。运行时字符串、动态写入、多函数混合脚本及其他超出上述范围的动态作用域形式均保留原始文件。应用自行声明的 `eval` 绑定和浏览器对字符串求值的限制继续生效。
+
+内层可处理普通函数和方法的调用参数展开，支持混合普通参数、可迭代对象及多次展开。数组、对象字面量和构造器中的展开仍可能回退。生成器和带 `try` 的函数继续使用已支持的单层路径。查阅[实测数据](verification.md)时请区分进入内层的函数数和依赖宿主作用域的函数数。
+
 ## 迁移到 0.14.0
 
 运行 `sah-pack plan --strength max --json` 检查 `resolved`、`inactive` 和 `diagnostics`。构建后同步部署脚本与 `sah-runtime.js`，旧版运行时无法执行新增的[两条指令](isa.md#操作码表)。
@@ -190,7 +205,7 @@ module.exports = {
 
 `vm.coverage` 控制候选选取比例。显式 `vm.include` 对匹配项跳过评分与比例筛选，`vm.exclude` 优先。筛选针对根候选，随父函数一起处理的闭包按实际产物统计。`max` 保留现有逐函数编号映射与可选占位，执行实例共用一套指令处理逻辑。变形、线程化分发和键控分发仍是旧字段。旧版 `vm.registers.*`、`shell.chunkEncryption.*`、`shell.nestedVm.*` 等字段退出预设和解析结果。
 
-- `vm.nested.enabled` 允许尝试嵌套。内层仅支持有限的数值和控制流语法。异步、生成器、捕获外层绑定、访问对象成员等情况可转为单层，具体以报告为准。
+- `vm.nested.enabled` 允许尝试嵌套。内层支持数值、控制流、部分对象访问、闭包捕获、异常和异步语法，实际路径以构建报告和执行统计为准。
 - `shell.enabled` 与 `shell.integrity.enabled` 共同决定是否生成文件清单。`shell.loaderStub.polymorphicPerBuild` 只添加随机构建注释。
 - `target.framework` 和 `target.mode` 是描述字段。实际脚本选取由路径匹配配置决定。Node 示例的参数需要由服务端显式加载。
 - `detectors.items.isTrusted` 的内置检测结果固定为假，单独打开该项不会产生可信事件判定。`protocol.fingerprintHeader.enabled` 关闭时，客户端省略对应请求头以及信号中的 `fph`。

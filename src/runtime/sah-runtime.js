@@ -84,15 +84,40 @@
     return out;
   }
 
-  // Identical synchronous execution instances reuse only scratch arrays.
-  // A suspended iterator owns its own storage, as do calls beyond capacity.
+  // Each engine owns its registered program cache, instruction decoder,
+  // frame and counters. Only immutable function definitions are shared.
+  function createEngine() {
+    var programs = new WeakMap();
+    var engine = {
+      busy: false, calls: 0, slots: [], stack: [],
+      decodedPrograms: 0, cacheHits: 0, instructions: 0, fused: [0, 0, 0, 0],
+      start: function (fn, args, receiver, cells) {
+        var program = programs.get(fn);
+        if (program) {
+          engine.cacheHits++;
+        } else {
+          program = { code: unmask(fn), perm: fn.perm || null };
+          programs.set(fn, program);
+          engine.decodedPrograms++;
+        }
+        engine.calls++;
+        return run(fn, args, receiver, cells, engine, program);
+      },
+      decode: function (op, table) {
+        engine.instructions++;
+        return table ? table[op] : op;
+      }
+    };
+    return engine;
+  }
+
   var execution = typeof __SAH_EXECUTION_OPTIONS__ === 'undefined' ? {} : __SAH_EXECUTION_OPTIONS__;
   var capacity = execution && execution.enginePoolSize;
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 32) capacity = 1;
   var superOps = !!(execution && execution.superOps === true);
   var engines = [], cursor = 0, overflow = 0, fusedPairs = 0;
   for (var ei = 0; ei < capacity; ei++) {
-    engines.push({ busy: false, calls: 0, slots: [], stack: [] });
+    engines.push(createEngine());
   }
 
   // Only argument count selects the path. Common arities avoid allocating
@@ -106,11 +131,11 @@
   var reflectApply = Reflect.apply;
   var reflectConstruct = Reflect.construct;
 
-  function invoke(op, fn, receiver, s, i, count) {
+  function invoke(op, fn, receiver, s, i, count, internal) {
     var index = count + 1 < variants ? count + 1 : 0;
     var construct = op === OPS.NEW;
     var calls = construct ? constructCalls : op === OPS.CALL ? plainCalls : methodCalls;
-    calls[index]++;
+    if (!internal) calls[index]++;
     if (index === 0) {
       var args = s.slice(i, i + count);
       return construct ? reflectConstruct(fn, args) : reflectApply(fn, receiver, args);
@@ -137,13 +162,24 @@
     }
   }
 
+  var nestedStats = Object.create(null);
+
   function executionStats() {
+    var nested = {};
+    Object.keys(nestedStats).forEach(function (id) {
+      nested[id] = Object.assign({}, nestedStats[id]);
+    });
     return {
+      nested: nested,
       enginePoolSize: engines.length, superOps: superOps, fusedPairs: fusedPairs,
       handlerVariants: variants,
       callHandlers: { plain: plainCalls.slice(), method: methodCalls.slice(), construct: constructCalls.slice() },
       overflow: overflow,
       calls: engines.map(function (engine) { return engine.calls; }),
+      engines: engines.map(function (engine, id) {
+        return { id: id, calls: engine.calls, decodedPrograms: engine.decodedPrograms,
+          cacheHits: engine.cacheHits, instructions: engine.instructions, fused: engine.fused.slice() };
+      }),
       busy: engines.filter(function (engine) { return engine.busy; }).length
     };
   }
@@ -156,33 +192,30 @@
         engine = engines[index];
         cursor = (index + 1) % engines.length;
         engine.busy = true;
-        engine.calls++;
         break;
       }
     }
-    if (!engine) overflow++;
+    if (!engine) { engine = createEngine(); overflow++; }
     try {
-      var result = run(fn, args, thisArg, upcells, engine).next();
+      var result = engine.start(fn, args, thisArg, upcells).next();
       if (!result.done) throw new Error('SAH: sync function yielded');
       return result.value;
     } finally {
-      if (engine) {
-        // Never retain arguments, return values or exception objects.
-        // Captures live in separate cells, never in these recycled arrays.
-        engine.stack.length = engine.slots.length = 0;
-        engine.busy = false;
-      }
+      // Never retain arguments, return values or exception objects.
+      // Captures live in separate cells, never in these recycled arrays.
+      engine.stack.length = engine.slots.length = 0;
+      engine.busy = false;
     }
   }
 
-  function* run(fn, args, thisArg, upcells, engine) {
+  function* run(fn, args, thisArg, upcells, engine, program) {
     upcells = upcells || [];
-    var code = fn._decoded || (fn._decoded = unmask(fn));
-    var perm = fn.perm || null;
+    var code = program.code;
+    var perm = program.perm;
     var K = fn.consts;
-    var stack = engine ? engine.stack : [];
+    var stack = engine.stack;
     var sp = 0;
-    var slots = engine ? engine.slots : [];
+    var slots = engine.slots;
     slots.length = fn.slots;
     for (var i = 0; i < slots.length; i++) slots[i] = undefined;
     var argLen = args ? args.length : 0;
@@ -206,7 +239,7 @@
       try {
         while (true) {
           var rawOp = code[pc++];
-          var op = perm ? perm[rawOp] : rawOp;
+          var op = engine.decode(rawOp, perm);
           var a, b, c, obj, key, val, fnv, arr, n, cid;
           switch (op) {
             case OPS.PUSH_K: push(K[code[pc++]]); break;
@@ -226,6 +259,7 @@
                   pc++;
                   key = K[code[pc++]];
                   fusedPairs++;
+                  engine.fused[0]++;
                   push(a[key]);
                   break;
                 }
@@ -234,10 +268,12 @@
                   push(a);
                   push(b === OPS.LOAD_LOCAL ? readSlot(code[pc++]) : K[code[pc++]]);
                   fusedPairs++;
+                  engine.fused[b === OPS.LOAD_LOCAL ? 1 : 2]++;
                   break;
                 }
                 if (b === OPS.RET) {
                   fusedPairs++;
+                  engine.fused[3]++;
                   return a;
                 }
               }
@@ -301,7 +337,7 @@
                 // Compatibility with the key-based method calls in old files.
                 if (op === OPS.CALL_METHOD) fnv = obj[fnv];
               }
-              push(invoke(op, fnv, obj, stack, start, n));
+              push(invoke(op, fnv, obj, stack, start, n, fn.isMiniVm));
               break;
             case OPS.RET: return pop();
             case OPS.GET_PROP:
@@ -449,10 +485,53 @@
     }
   }
 
-  function runNested(fn, args, thisArg) {
-    if (miniVmId === null) throw new Error('SAH: nested VM interpreter not registered');
-    var argArr = Array.prototype.slice.call(args || []);
-    return exec(miniVmId, [fn.nested.code, fn.nested.consts, argArr], null, null);
+  function readGlobal(key) {
+    if (!(key in G)) throw new ReferenceError(key + ' is not defined');
+    return G[key];
+  }
+
+  function closeInner(id, bindings, cells) {
+    var parentSlots = this.locals;
+    var captured = bindings.map(function (spec) {
+      return cells[spec[0] === 0 ? spec[1] : parentSlots + spec[1]];
+    });
+    return makeClosure(id, captured);
+  }
+
+  function expandArguments(values, source) {
+    // Use JS iterator semantics, including abrupt completion, before
+    // evaluating the next argument or entering the callee.
+    var items = [...source];
+    for (var i = 0; i < items.length; i++) values.push(items[i]);
+  }
+
+  function callInner(kind, callee, receiver, values) {
+    var op = kind === 2 ? OPS.NEW : kind === 1 ? OPS.CALL_RECEIVER : OPS.CALL;
+    return invoke(op, callee, receiver, values, 0, values.length);
+  }
+
+  function boxScope(value) {
+    if (value == null) throw new TypeError('Cannot convert undefined or null to object');
+    return Object(value);
+  }
+
+  function innerArguments(fn, args, upcells, scope) {
+    var stats = nestedStats[fn.id];
+    if (!stats) stats = nestedStats[fn.id] = { name: fn.name, calls: 0, steps: 0, nativeScopeCalls: 0 };
+    stats.calls++;
+    // A closure shares references only to cells that it captures. All other
+    // cells and the inner operand stack have per-invocation lifetimes.
+    var cells = new Array(fn.slots);
+    for (var i = 0; i < cells.length; i++) {
+      cells[i] = { v: i < fn.params.length && args && i < args.length ? args[i] : undefined };
+    }
+    if (upcells) for (var j = 0; j < upcells.length; j++) cells.push(upcells[j]);
+    return [fn.nested.code, fn.nested.consts, {
+      cells: cells, locals: fn.slots, stats: stats,
+      readGlobal: readGlobal, close: closeInner, expand: expandArguments, invoke: callInner,
+      unscopables: Symbol.unscopables, box: boxScope,
+      scope: function (values) { stats.nativeScopeCalls++; return scope(values); }
+    }];
   }
 
   function* asyncSteps(gen, t0) {
@@ -461,7 +540,7 @@
     return value;
   }
 
-  function exec(id, args, thisArg, upcells, nativeAwait) {
+  function exec(id, args, thisArg, upcells, nativeAwait, scope) {
     var fn = registry[id];
     if (!fn) throw new Error('SAH: unknown function #' + id);
     var t0 = defense ? defense.now() : 0;
@@ -471,17 +550,22 @@
       if (fn.isGenerator || nativeAwait) return (function* () { return decoy; })();
       return decoy;
     }
-    if (fn.nested && !fn.isAsync && !fn.isGenerator) {
-      var nv = runNested(fn, args, thisArg);
-      if (defense) defense.afterExec(t0);
-      return nv;
+    var asynchronous = fn.isAsync;
+    if (fn.nested) {
+      if (miniVmId === null || !registry[miniVmId]) throw new Error('SAH: nested VM interpreter not registered');
+      args = innerArguments(fn, args, upcells, scope);
+      fn = registry[miniVmId];
+      upcells = null;
+      thisArg = undefined;
     }
-    if (!fn.isAsync && !fn.isGenerator) {
+    if (!asynchronous && !fn.isGenerator) {
       var r = runSync(fn, args, thisArg, upcells);
       if (defense) defense.afterExec(t0);
       return r;
     }
-    var gen = run(fn, args, thisArg, upcells);
+    // A suspended function owns an engine until its iterator is released.
+    // It never occupies or mutates a pool entry while suspended.
+    var gen = createEngine().start(fn, args, thisArg, upcells);
     if (fn.isGenerator) {
       var it = driveGenIterator(gen);
       if (defense) defense.afterExec(t0);

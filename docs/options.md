@@ -1,6 +1,6 @@
 # 配置字段索引
 
-[首页](../README.md) · [升级指南](configuration.md#迁移到-0140) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
+[首页](../README.md) · [升级指南](configuration.md#迁移到-0150) · [原始字段表](../root/sahanaz1337/sah.config.schema.json)
 
 运行 `node scripts/option-reference.js` 可以从字段表重新生成本页。每个字段只列一次。默认值来自基础模板，各档位的合并结果见 `plan --json`。
 
@@ -51,7 +51,7 @@
 | `vm.exclude` | 排除根候选函数 | `[]` |
 | `vm.nested.enabled` | 启用嵌套虚拟化 | `true` |
 | `vm.isa.opcodeRandomization` | 随机 opcode 映射 | `true` |
-| `vm.isa.enginePoolSize` | 同一解释器的可复用执行实例数 | `1` |
+| `vm.isa.enginePoolSize` | 同步解释器引擎池大小 | `1` |
 | `vm.isa.handlerVariants` | 按参数个数区分的函数调用路径数 | `1` |
 | `vm.isa.handlerDecoys` | 诱饵 handler | `true` |
 | `vm.isa.superOps` | 运行时合并相邻指令 | `false` |

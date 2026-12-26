@@ -55,13 +55,13 @@ HTML 处理使用 parse5 读取源码位置，按偏移插入脚本，保留文�
 | 结果 | 解释 |
 | --- | --- |
 | `nested` | 实际生成内层定义 |
-| `single` | 生成单层定义，原因包括 `nested_disabled`、`async`、`generator`、`upvalue`、`nested_unsupported` |
+| `single` | 生成单层定义，原因包括 `nested_disabled`、`generator`、`upvalue`、`nested_unsupported` |
 | `fallback` | 源函数保留原生执行，具体原因见 `reason` |
 | `skipped` | 筛选策略跳过的函数 |
 
 `total` 等于四类之和，`virtualized` 等于 `nested + single`。编译器为内部执行添加的辅助定义排除在统计之外。`coverage.functions` 的 `file` 为项目相对路径，行列均从 1 起算。`name` 可从赋值语句推断，`selectorName` 是筛选器实际使用的名称，未显式命名的函数可以显示为 `(anonymous)`。
 
-`coverage.dynamicScopeFiles` 列出含直接 `eval` 或 `with`、因此完整保留的脚本，包括只在顶层出现且源函数数为零的文件。`--fail-on-fallback` 在暂存阶段检查结果，CLI 的失败 JSON 会保留覆盖详情。报告描述静态编译决策，未测量用户运行时调用频率。
+`coverage.dynamicScopeFiles` 列出含直接 `eval` 或 `with` 的脚本，包括只在顶层出现且源函数数为零的文件。0.15.0 起，部分脚本可在内层执行并保留原生词法操作，`nativeScope` 标记为 `direct_eval` 或 `with`。未支持的形式保留整份脚本。两类都跳过 AST 重写。`--fail-on-fallback` 在暂存阶段检查结果，CLI 的失败 JSON 会保留覆盖详情。报告描述静态编译决策。页面上的 `__sah.executionStats().nested` 按源函数 ID 统计本次加载后的调用次数、内层指令数和原生作用域调用次数。
 
 ## 配置面板
 

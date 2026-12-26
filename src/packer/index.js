@@ -119,7 +119,10 @@ function render(build, output, options) {
       }
       if (dynamicScope || allNative) {
         if (dynamicScope) summary.coverage.dynamicScopeFiles.push(relPosix);
-        fs.copyFileSync(srcPath, outPath);
+        // Lexical operations retain their original bindings. Skip renaming
+        // and keep the existing fail-on-fallback check for native scope use.
+        if (dynamicScope && outCode !== code) fs.writeFileSync(outPath, outCode, 'utf8');
+        else fs.copyFileSync(srcPath, outPath);
         continue;
       }
       if (astEnabled) {

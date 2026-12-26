@@ -145,8 +145,11 @@ test('max / observable values, function metadata and microtask order', async ({ 
     expect(result.coverage.total).toBe(8);
     expect(result.coverage.skipped).toBe(0);
     expect(result.coverage.functions.map(fn => fn.name).sort()).toEqual([...Object.values(sampleNames), 'add'].sort());
-    expect(result.virtualized).toBe(5);
-    expect(result.coverage.fallback).toBe(3);
+    expect(result.virtualized).toBe(8);
+    expect(result.coverage.nested).toBe(8);
+    expect(result.coverage.fallback).toBe(0);
+    expect(result.coverage.functions.filter(fn => fn.nativeScope).map(fn => fn.nativeScope).sort())
+      .toEqual(['direct_eval', 'with']);
 
     const nativePage = await context.newPage();
     const errors = [];
@@ -162,6 +165,11 @@ test('max / observable values, function metadata and microtask order', async ({ 
     });
     expect(actual).toEqual(expected);
     const stats = await page.evaluate(() => globalThis.__sah.executionStats());
+    const inner = Object.values(stats.nested);
+    expect(inner.map(item => item.name).sort()).toEqual([...Object.values(sampleNames), 'add'].sort());
+    expect(inner.every(item => item.calls > 0 && item.steps > item.calls)).toBe(true);
+    expect(inner.find(item => item.name === 'subtotal').nativeScopeCalls).toBe(2);
+    expect(inner.find(item => item.name === 'lookup').nativeScopeCalls).toBe(0);
     expect(stats.enginePoolSize).toBe(8);
     expect(stats.calls.every(count => count > 0)).toBe(true);
     expect(stats.busy).toBe(0);
@@ -220,6 +228,55 @@ test('max / numeric updates, receiver evaluation order and constructor calls', a
     expect(stats.callHandlers.method[2]).toBeGreaterThan(0);
     expect(stats.callHandlers.construct[2]).toBeGreaterThan(0);
     expect(await page.evaluate(() => globalThis.__sahDefense.snapshot().response)).toBe('report');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('max / all original fixtures execute inner instructions and match native JS', async ({ page, context }) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'webvm-browser-matrix-'));
+  try {
+    const input = path.join(root, 'dist');
+    const output = path.join(root, 'out');
+    mkdirSync(input);
+    for (const item of fixtures) {
+      writeFileSync(path.join(input, item.name + '.js'), 'globalThis.subject = ' + item.source + ';\r\n');
+    }
+    const { coverage } = pack({ input, output, config: { strength: 'max' }, strict: true });
+    expect([coverage.total, coverage.nested, coverage.single, coverage.fallback, coverage.skipped])
+      .toEqual([17, 17, 0, 0, 0]);
+    const nativePage = await context.newPage();
+    await page.addScriptTag({ path: path.join(output, 'sah-runtime.js') });
+
+    // Each expression is a checked-in test case, identical to the Node suite.
+    async function observe(target, folder, fixture) {
+      await target.evaluate(() => { delete globalThis.subject; });
+      await target.addScriptTag({ path: path.join(folder, fixture.name + '.js') });
+      return target.evaluate(async expressions => {
+        const results = [];
+        for (const expression of expressions) {
+          try { results.push({ value: await eval(expression) }); }
+          catch (error) { results.push({ throws: error.name }); }
+        }
+        return results;
+      }, fixture.cases.map(([expression]) => expression));
+    }
+
+    let compared = 0;
+    for (const fixture of fixtures) {
+      const expected = await observe(nativePage, input, fixture);
+      const actual = await observe(page, output, fixture);
+      for (const [i, [, value, throws]] of fixture.cases.entries()) {
+        const label = fixture.name + ' input ' + i;
+        expect(expected[i], label).toEqual(throws ? { throws } : { value });
+        expect(actual[i], label).toEqual(expected[i]);
+        compared++;
+      }
+    }
+    const stats = await page.evaluate(() => Object.values(globalThis.__sah.executionStats().nested));
+    expect(compared).toBe(38);
+    expect(stats.map(entry => entry.name).sort()).toEqual(coverage.functions.map(fn => fn.name).sort());
+    expect(stats.every(entry => entry.steps > entry.calls && entry.calls > 0)).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -44,39 +44,20 @@ test('max build matches JavaScript values and exception classes', async t => {
   assert.equal(skipped, 0);
   assert.equal(nested + single, result.virtualized);
   assert.equal(total, nested + single + fallback);
-  // Count changes need review. A native fallback could otherwise hide a
-  // regression by comparing an unmodified function with itself.
-  assert.deepEqual({ nested, single, fallback }, { nested: 9, single: 5, fallback: 3 });
-  const expectedPaths = {
-    nested: ['division', 'branch', 'for-loop', 'while-loop', 'post-increment', 'pre-increment',
-      'assignment-expression', 'implicit-return', 'empty-return'],
-    single: ['invoice', 'mutable-closure', 'mutable-closure', 'async', 'exception'],
-    fallback: ['spread', 'direct-eval', 'with']
-  };
-  for (const [status, names] of Object.entries(expectedPaths)) {
-    const paths = functions.filter(fn => fn.status === status).map(fn => fn.file);
-    assert.deepEqual(paths.sort(), names.map(name => name + '.js').sort(), status);
-  }
+  assert.deepEqual({ nested, single, fallback }, { nested: 17, single: 0, fallback: 0 });
+  const expectedFiles = fixtures.map(f => f.name + '.js').concat('mutable-closure.js');
+  assert.deepEqual(functions.map(f => f.file).sort(), expectedFiles.sort());
   assert.deepEqual([...dynamicScopeFiles].sort(), ['direct-eval.js', 'with.js']);
-  const reasons = Object.fromEntries(functions.filter(f => f.status !== 'nested')
-    .map(f => [f.name, [f.reason, f.detail || '']]));
-  assert.deepEqual(reasons, {
-    invoice: ['nested_unsupported', 'mini expr MemberExpression'],
-    account: ['nested_unsupported', 'mini expr FunctionExpression'],
-    add: ['upvalue', ''],
-    quote: ['async', ''],
-    validate: ['nested_unsupported', 'mini stmt ThrowStatement'],
-    peak: ['spread', 'spread'],
-    subtotal: ['direct_eval', ''],
-    lookup: ['with', '']
-  });
+  const boundaries = Object.fromEntries(functions.filter(f => f.nativeScope).map(f => [f.name, f.nativeScope]));
+  assert.deepEqual(boundaries, { subtotal: 'direct_eval', lookup: 'with' });
+  const executed = [];
   const runtime = new vm.Script(fs.readFileSync(path.join(output, 'sah-runtime.js'), 'utf8'));
   for (const fixture of fixtures) {
     await t.test(fixture.name, async () => {
       const file = fixture.name + '.js';
       const raw = fs.readFileSync(path.join(input, file), 'utf8');
       const generated = fs.readFileSync(path.join(output, file), 'utf8');
-      if (expectedPaths.fallback.includes(fixture.name)) assert.equal(generated, raw);
+      assert.notEqual(generated, raw);
       const decisions = functions.filter(fn => fn.file === file).map(fn => fn.reason);
       assert.ok(decisions.length, 'missing source function record for ' + file);
       const native = load(raw);
@@ -89,9 +70,19 @@ test('max build matches JavaScript values and exception classes', async t => {
         assert.deepEqual(actual, expected, expr + ' (' + decisions.join(', ') + ')');
         matched++;
       }
+      const seen = Object.values(built.__sah.executionStats().nested);
+      const names = functions.filter(f => f.file === file).map(f => f.name);
+      assert.deepEqual(seen.map(f => f.name).sort(), names.sort());
+      for (const item of seen) {
+        assert.ok(item.calls > 0 && item.steps > item.calls, 'inner interpreter must actually execute');
+        if (item.name === 'subtotal') assert.equal(item.nativeScopeCalls, item.calls);
+        executed.push(item.name);
+      }
     });
   }
-  t.diagnostic(JSON.stringify({ files: fixtures.length, cases, compared, matched, total, nested, single, fallback, skipped }));
+  assert.equal(new Set(executed).size, total);
+  t.diagnostic(JSON.stringify({ files: fixtures.length, cases, compared, matched, total, nested, single, fallback, skipped,
+    executed: executed.length, boundaries }));
   assert.equal(compared, cases, 'not all inputs were evaluated');
 });
 
