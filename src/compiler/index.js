@@ -33,17 +33,39 @@ function blake3Mask(plain, meta) {
   return out;
 }
 
-function shufflePerm(n, decoys) {
-  const arr = [];
-  for (let i = 0; i < n; i++) arr.push(i);
-  for (let i = n - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+function normalizeVariants(v) {
+  return Number.isInteger(v) && v >= 1 && v <= 8 ? v : 1;
+}
+
+function shufflePerm(n, decoys, variants = 1, randomize = true) {
+  const v = normalizeVariants(variants);
+  const total = n * v;
+  const arr = new Array(total);
+  for (let i = 0; i < total; i++) arr[i] = i;
+  if (randomize) {
+    for (let i = total - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+    }
   }
-  const inv = new Array(n + decoys);
-  for (let i = 0; i < n; i++) inv[arr[i]] = i;
-  for (let i = n; i < n + decoys; i++) inv[i] = Math.floor(Math.random() * n);
-  return { toLocal: arr, perm: inv };
+  const toLocal = new Array(n);
+  const perm = new Array(total + decoys);
+  const vmap = new Array(total + decoys);
+  for (let op = 0; op < n; op++) {
+    const group = new Array(v);
+    for (let k = 0; k < v; k++) {
+      const local = arr[op * v + k];
+      group[k] = local;
+      perm[local] = op;
+      vmap[local] = k;
+    }
+    toLocal[op] = group;
+  }
+  for (let i = total; i < total + decoys; i++) {
+    perm[i] = Math.floor(Math.random() * n);
+    vmap[i] = Math.floor(Math.random() * v);
+  }
+  return { toLocal, perm, vmap };
 }
 
 // ---------------- inner mini VM for nestedVM (VM-in-VM) ----------------
@@ -62,7 +84,10 @@ const MINI_SRC = `async function sahMiniVM(code, K, env) {
     env.stats.steps = env.stats.steps + 1;
     if (op === 1) { stack.push(K[a]); }
     else if (op === 2) { stack.push(slots[a].v); }
-    else if (op === 3) { slots[a].v = stack.pop(); }
+    else if (op === 3) {
+      if (b) { slots[a] = { v: stack.pop() }; }
+      else { slots[a].v = stack.pop(); }
+    }
     else if (op === 4) { b = stack.pop(); a = stack.pop(); stack.push(a + b); }
     else if (op === 5) { b = stack.pop(); a = stack.pop(); stack.push(a - b); }
     else if (op === 6) { b = stack.pop(); a = stack.pop(); stack.push(a * b); }
@@ -173,6 +198,10 @@ class MiniEmitter {
       case 'VariableDeclaration':
         for (const d of s.declarations) {
           if (d.id.type !== 'Identifier' || !d.init) fail('mini decl');
+          for (const slot of this.outer.loopBindings(d.id)) {
+            this.e(36);
+            this.e(3, slot, 1);
+          }
           this.expr(d.init);
           this.e(3, this.slots.get(d.id.name));
         }
@@ -219,10 +248,18 @@ class MiniEmitter {
       }
       case 'ForStatement': {
         if (s.init) this.stmt(s.init);
+        const cloneIteration = () => {
+          for (const slot of this.outer.iterationBindings(s.init)) {
+            this.e(2, slot);
+            this.e(3, slot, 1);
+          }
+        };
+        cloneIteration();
         const cond = this.at();
         let jf = -1;
         if (s.test) { this.expr(s.test); jf = this.jump(21); }
         this.stmt(s.body);
+        cloneIteration();
         if (s.update) this.discard(s.update);
         this.e(20, cond);
         const end = this.at();
@@ -313,6 +350,7 @@ class Emitter {
     this.pathMap = opts.pathMap || new WeakMap();
     this.idRef = opts.idRef || { next: opts.id || 1 };
     this.permEnabled = opts.opcodeRandomization !== false;
+    this.handlerVariants = normalizeVariants(opts.handlerVariants);
     this.decoys = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
     this.nestedVMEnabled = !!opts.nestedVM;
     this.doneSet = opts.doneSet || new WeakSet();
@@ -323,11 +361,14 @@ class Emitter {
     this.consts = [];
     this.constMap = new Map();
     this.handlers = [];
+    this.iteratorRegions = [];
+    this.iterationCells = {};
     this.loops = [];
     this.slots = new Map();
     this.slotCount = 0;
     this.paramUnpack = [];
     this.cellSlots = new Set();
+    this.loopCaptures = new Set();
     this.closures = new Map();
     this.upNames = [];
     this.upIndexMap = new Map();
@@ -448,9 +489,49 @@ class Emitter {
     fail('pattern ' + pat.type);
   }
 
+  // Only captured lexical variables need new storage on a repeated entry.
+  // A var binding belongs to the function and stays shared across iterations.
+  declareBinding(path, pattern, kind) {
+    const repeated = kind !== 'var' && path.findParent(p => p.isFunction() || p.isLoop())?.isLoop();
+    this.collectPatternNames(pattern, name => {
+      const slot = this.declare(name, kind);
+      if (!repeated) return;
+      const binding = path.scope.getBinding(name);
+      if (!binding) return;
+      const outside = p => p.getFunctionParent()?.node !== this.node;
+      if (binding.referencePaths.some(outside) || binding.constantViolations.some(outside)) {
+        this.loopCaptures.add(slot);
+      }
+    });
+  }
+
+  loopBindings(pattern) {
+    const slots = [];
+    if (this.loopCaptures.size) this.collectPatternNames(pattern, name => {
+      const slot = this.slots.get(name);
+      if (this.loopCaptures.has(slot)) slots.push(slot);
+    });
+    return slots;
+  }
+
+  iterationBindings(init) {
+    if (!t.isVariableDeclaration(init, { kind: 'let' })) return [];
+    return init.declarations.flatMap(d => this.loopBindings(d.id));
+  }
+
+  freshBinding(slot, copy) {
+    if (copy) this.op(OPS.LOAD_LOCAL, slot);
+    else this.op(OPS.PUSH_UNDEF);
+    // Negative operands initialize a new cell. Ordinary stores update it.
+    this.op(OPS.STORE_LOCAL, ~slot);
+  }
+
   prepare() {
     const node = this.node;
 
+    // Reserve every positional argument before allocating destructured locals.
+    // Otherwise the first destructuring pattern overwrites later arguments.
+    const patterns = [];
     for (let pi = 0; pi < node.params.length; pi++) {
       const p = node.params[pi];
       if (p.type === 'Identifier') this.declare(p.name, 'param');
@@ -458,7 +539,6 @@ class Emitter {
         if (p.argument.type !== 'Identifier') fail('rest param pattern');
         if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.slots.set(p.argument.name, pi);
-        if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.paramUnpack.push({ rest: p.argument.name, tmp: pi, restIndex: pi });
       } else if (p.type === 'AssignmentPattern') {
         const defExpr = p.right;
@@ -468,16 +548,17 @@ class Emitter {
           this.slots.set(inner.name, pi);
         } else {
           this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
-          this.collectPatternNames(inner, (nm) => this.declare(nm, 'let'));
+          patterns.push(inner);
         }
         if (inner.type === 'Identifier') this.paramUnpack.push({ pattern: inner, defaultNode: defExpr, tmp: pi });
       } else {
         if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') fail('param type');
         if (this.slotCount <= pi) this.slotCount = pi + 1;
         this.paramUnpack.push({ pattern: p, tmp: pi });
-        this.collectPatternNames(p, (nm) => this.declare(nm, 'let'));
+        patterns.push(p);
       }
     }
+    for (const pattern of patterns) this.collectPatternNames(pattern, nm => this.declare(nm, 'let'));
 
     const self = this;
     this.fnPath.traverse({
@@ -487,11 +568,10 @@ class Emitter {
         p.skip();
       },
       VariableDeclarator(p) {
-        if (p.node.id.type === 'Identifier') self.declare(p.node.id.name, p.parent.kind);
-        else self.collectPatternNames(p.node.id, (nm) => self.declare(nm, p.parent.kind));
+        self.declareBinding(p, p.node.id, p.parent.kind);
       },
       CatchClause(p) {
-        if (p.node.param) self.collectPatternNames(p.node.param, (nm) => self.declare(nm, 'let'));
+        if (p.node.param) self.declareBinding(p, p.node.param, 'let');
       },
       CallExpression(p) {
         if (p.node.arguments.some(arg => t.isSpreadElement(arg))) self.hasSpreadCall = true;
@@ -568,6 +648,7 @@ class Emitter {
       pathMap: this.pathMap,
       idRef: this.idRef,
       opcodeRandomization: this.permEnabled,
+      handlerVariants: this.handlerVariants,
       handlerDecoys: this.decoys,
       nestedVM: this.nestedVMEnabled,
       doneSet: this.doneSet
@@ -575,6 +656,7 @@ class Emitter {
     const cid = this.idRef.next++;
     const childMeta = buildMeta(childEm, cid, {
       opcodeRandomization: this.permEnabled,
+      handlerVariants: this.handlerVariants,
       handlerDecoys: this.decoys,
       nestedVM: this.nestedVMEnabled
     });
@@ -602,6 +684,7 @@ class Emitter {
         break;
       case 'VariableDeclaration':
         for (const d of node.declarations) {
+          for (const slot of this.loopBindings(d.id)) this.freshBinding(slot, false);
           if (d.id.type !== 'Identifier') {
             if (!d.init) fail('pattern without init');
             const tmp = this.declare('__dtmp' + this.slotCount, 'var');
@@ -666,6 +749,9 @@ class Emitter {
           if (node.init.type === 'VariableDeclaration') this.stmt(node.init);
           else { this.expr(node.init); this.op(OPS.POP); }
         }
+        // The first test and each update use a fresh copy of the let bindings.
+        const bindings = this.iterationBindings(node.init);
+        for (const slot of bindings) this.freshBinding(slot, true);
         const condPos = this.here();
         let jEnd = -1;
         if (node.test) { this.expr(node.test); jEnd = this.emitJump(OPS.JMP_IF_FALSE); }
@@ -674,6 +760,7 @@ class Emitter {
         const ctx = this.loops.pop();
         const updatePos = this.here();
         for (const p of ctx.continues) this.patch(p, updatePos);
+        for (const slot of bindings) this.freshBinding(slot, true);
         if (node.update) { this.expr(node.update); this.op(OPS.POP); }
         this.op(OPS.JMP, condPos);
         const end = this.here();
@@ -702,6 +789,8 @@ class Emitter {
         const start = this.here();
         this.op(OPS.FOR_STEP, itSlot, valSlot);
         const jEnd = this.emitJump(OPS.JMP_IF_FALSE);
+        // IteratorClose applies only after a successful IteratorStepValue.
+        const bodyStart = this.here();
         if (pattern) this.unpackPattern(pattern, valSlot);
         else if (storeSlot !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.STORE_LOCAL, storeSlot); }
         else if (storeUp !== -1) { this.op(OPS.LOAD_LOCAL, valSlot); this.op(OPS.UPVAL_STORE, storeUp); }
@@ -713,6 +802,20 @@ class Emitter {
         const end = this.here();
         this.patch(jEnd, end);
         for (const p of ctx.breaks) this.patch(p, end);
+        // A captured let/const in the loop head has a fresh binding on each
+        // step. A var declaration or assignment keeps the existing binding.
+        if (node.left.type === 'VariableDeclaration' && node.left.kind !== 'var') {
+          const captured = [];
+          this.collectPatternNames(node.left.declarations[0].id, name => {
+            const slot = this.slots.get(name);
+            if (this.cellSlots.has(slot)) captured.push(slot);
+          });
+          if (captured.length) this.iterationCells[itSlot] = captured;
+        }
+        // Nested loops finish compiling first, giving inside-out close order.
+        if (node.type === 'ForOfStatement') {
+          this.iteratorRegions.push({ start: bodyStart, end, slot: itSlot });
+        }
         break;
       }
       case 'SwitchStatement': {
@@ -768,6 +871,7 @@ class Emitter {
         const jOver = this.emitJump(OPS.JMP);
         const handlerPc = this.here();
         if (h.param) {
+          for (const slot of this.loopBindings(h.param)) this.freshBinding(slot, false);
           if (h.param.type === 'Identifier') this.op(OPS.STORE_LOCAL, this.slots.get(h.param.name));
           else { const es = this.declare('__ep' + this.slotCount, 'var'); this.op(OPS.STORE_LOCAL, es); this.unpackPattern(h.param, es); }
         } else this.op(OPS.POP);
@@ -835,7 +939,7 @@ class Emitter {
       }
       case 'UnaryExpression': {
         if (node.operator === '-') { this.expr(node.argument); this.op(OPS.NEG); }
-        else if (node.operator === '+') { this.op(OPS.GET_GLOBAL, this.addConst('Number')); this.expr(node.argument); this.op(OPS.CALL, 1); }
+        else if (node.operator === '+') { this.expr(node.argument); this.op(OPS.POS); }
         else if (node.operator === '!') { this.expr(node.argument); this.op(OPS.NOT); }
         else if (node.operator === '~') { this.expr(node.argument); this.op(OPS.BIT_NOT); }
         else if (node.operator === 'void') { this.expr(node.argument); this.op(OPS.VOID); }
@@ -1001,6 +1105,95 @@ class Emitter {
   }
 }
 
+function appendDecoyRegion(codeArr, opPositions, meta, decoyCount) {
+  if (decoyCount <= 0) return codeArr;
+  const decoyOffset = codeArr.length;
+  let constStart, fakeN;
+  if (meta.decoy && typeof meta.decoy.constStart === 'number') {
+    constStart = meta.decoy.constStart;
+    fakeN = meta.decoy.fakeN;
+  } else {
+    constStart = meta.consts.length;
+    fakeN = Math.min(decoyCount, 12);
+    for (let i = 0; i < fakeN; i++) {
+      meta.consts.push('__sah_decoy_key_' + ((i * 2654435761 + meta.id) >>> 0).toString(16) + '_' + i);
+    }
+  }
+  const dcode = [];
+  const markOp = (op) => { opPositions.add(decoyOffset + dcode.length); dcode.push(op); };
+  // Stack-safe executable decoy bytecode: maintains depth >= 1 and ends with RET.
+  markOp(OPS.PUSH_K);
+  dcode.push(constStart);
+  const rounds = Math.max(4, decoyCount * 2);
+  for (let i = 0; i < rounds; i++) {
+    const k = i % 4;
+    if (k === 0) {
+      markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 1) % fakeN));
+      markOp(OPS.ADD);
+      markOp(OPS.DUP);
+      markOp(OPS.POP);
+    } else if (k === 1) {
+      markOp(OPS.PUSH_TRUE);
+      markOp(OPS.PUSH_FALSE);
+      markOp(OPS.BIT_XOR);
+      markOp(OPS.ADD);
+    } else if (k === 2) {
+      markOp(OPS.DUP);
+      markOp(OPS.TYPEOF);
+      markOp(OPS.SWAP);
+      markOp(OPS.POP);
+    } else {
+      markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 3) % fakeN));
+      markOp(OPS.SWAP);
+      markOp(OPS.POP);
+    }
+  }
+  markOp(OPS.RET);
+  meta.decoy = { offset: decoyOffset, count: decoyCount, constStart, fakeN };
+  return codeArr.concat(dcode);
+}
+
+function encodeBytecode(rawCode, opPositions, meta, opts) {
+  const variants = normalizeVariants(opts.handlerVariants);
+  const randomize = opts.opcodeRandomization !== false;
+  const decoySlots = opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys;
+  let finalCode = rawCode;
+  if (randomize || variants > 1) {
+    const pr = shufflePerm(NUM_OPCODES, decoySlots, variants, randomize);
+    // Use a per-opcode shuffled bag so variant selection stays random across builds
+    // while distributing evenly across all configured variants within a function.
+    const bags = new Map();
+    const pickVariant = (op) => {
+      const choices = pr.toLocal[op];
+      if (choices.length === 1) return choices[0];
+      let bag = bags.get(op);
+      if (!bag || bag.length === 0) {
+        bag = choices.slice();
+        for (let j = bag.length - 1; j > 0; j--) {
+          const r = Math.floor(Math.random() * (j + 1));
+          const tmp = bag[j]; bag[j] = bag[r]; bag[r] = tmp;
+        }
+        bags.set(op, bag);
+      }
+      return bag.pop();
+    };
+    finalCode = rawCode.map((w, i) => (opPositions.has(i) ? pickVariant(w) : w));
+    meta.perm = pr.perm;
+    if (variants > 1) {
+      meta.vmap = pr.vmap;
+      meta.variants = variants;
+    } else {
+      delete meta.vmap;
+      delete meta.variants;
+    }
+  } else {
+    delete meta.perm;
+    delete meta.vmap;
+    delete meta.variants;
+  }
+  meta.code = blake3Mask(finalCode, meta);
+}
+
 function buildMeta(em, id, opts) {
   const meta = {
     id,
@@ -1008,6 +1201,7 @@ function buildMeta(em, id, opts) {
     params: em.node.params.filter((x) => x.type === 'Identifier').map((x) => x.name),
     isAsync: !!em.node.async,
     isGenerator: !!em.node.generator,
+    argumentCount: em.node.params.length,
     slots: em.slotCount,
     consts: em.consts,
     handlers: em.handlers,
@@ -1016,9 +1210,15 @@ function buildMeta(em, id, opts) {
     code: []
   };
 
+  if (em.iteratorRegions.length) meta.iteratorRegions = em.iteratorRegions;
+  if (Object.keys(em.iterationCells).length) meta.iterationCells = em.iterationCells;
   if (em.parent) {
     const name = em.fnPath ? reportName(em.fnPath) : fnDisplayName(em.node);
     const boundary = em.node.params.findIndex(p => t.isAssignmentPattern(p) || t.isRestElement(p));
+    if (t.isArrowFunctionExpression(em.node)) meta.lexicalThis = true;
+    else if (!em.fnPath.isInStrictMode() && !em.node.body.directives?.some(d => d.value.value === 'use strict')) {
+      meta.sloppyThis = true;
+    }
     meta.closureName = name === '(anonymous)' ? '' : name;
     meta.closureLength = boundary < 0 ? em.node.params.length : boundary;
   }
@@ -1028,36 +1228,8 @@ function buildMeta(em, id, opts) {
   const decoyCount = opts.decoyBytecode === undefined
     ? (opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys)
     : opts.decoyBytecode;
-  if (decoyCount > 0) {
-    const decoyOffset = em.code.length;
-    const constStart = meta.consts.length;
-    const fakeN = Math.min(decoyCount, 12);
-    for (let i = 0; i < fakeN; i++) {
-      meta.consts.push('__sah_decoy_key_' + ((i * 2654435761 + meta.id) >>> 0).toString(16) + '_' + i);
-    }
-    const dcode = [];
-    const markOp = (op) => { em.opPositions.add(em.code.length + dcode.length); dcode.push(op); };
-    for (let i = 0; i < decoyCount * 3; i++) {
-      const k = i % 6;
-      if (k === 0) { markOp(OPS.PUSH_K); dcode.push(constStart + (i % fakeN)); }
-      else if (k === 1) markOp(OPS.PUSH_UNDEF);
-      else if (k === 2) markOp(OPS.ADD);
-      else if (k === 3) markOp(OPS.POP);
-      else if (k === 4) markOp(OPS.DUP);
-      else { markOp(OPS.PUSH_K); dcode.push(constStart + ((i + 3) % fakeN)); markOp(OPS.BIT_XOR); }
-    }
-    markOp(OPS.RET);
-    meta.decoy = { offset: decoyOffset, count: decoyCount, constStart, fakeN };
-    em.code = em.code.concat(dcode);
-  }
-
-  let finalCode = em.code;
-  if (opts.opcodeRandomization !== false) {
-    const pr = shufflePerm(NUM_OPCODES, opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys);
-    finalCode = em.code.map((w, i) => (em.opPositions.has(i) ? pr.toLocal[w] : w));
-    meta.perm = pr.perm;
-  }
-  meta.code = blake3Mask(finalCode, meta);
+  const fullCode = appendDecoyRegion(em.code, em.opPositions, meta, decoyCount);
+  encodeBytecode(fullCode, em.opPositions, meta, opts);
 
   let singleReason, detail;
   if (!opts.nestedVM) singleReason = 'nested_disabled';
@@ -1067,8 +1239,9 @@ function buildMeta(em, id, opts) {
     try {
       const mini = em.inner || new MiniEmitter(em).run();
       meta.nested = { code: mini.code, consts: mini.consts };
-      const shell = [OPS.PUSH_UNDEF, OPS.RET];
-      meta.code = blake3Mask(shell, meta);
+      const shellOps = new Set([0, 1]);
+      const shell = appendDecoyRegion([OPS.PUSH_UNDEF, OPS.RET], shellOps, meta, decoyCount);
+      encodeBytecode(shell, shellOps, meta, opts);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       singleReason = 'nested_unsupported';
@@ -1199,6 +1372,32 @@ function reportName(p) {
 function asyncFunctionBody(em, call) {
   const uid = name => em.fnPath.scope.generateUidIdentifier(name).name;
   const it = uid('iterator'), step = uid('step'), value = uid('value'), error = uid('error');
+  if (em.node.generator) {
+    // Perform each suspension in the original async generator. An extra
+    // async iterator in between introduces observable microtask delays.
+    const task = uid('task');
+    const body = parser.parse(`async function* wrapper() {
+      const ${it} = begin();
+      let ${step} = ${it}.next();
+      try {
+        while (!${step}.done) {
+          const ${task} = ${step}.value;
+          let ${value};
+          try {
+            if (${task}.type === 'await') ${value} = await ${task}.value;
+            else if (${task}.type === 'yield') ${value} = yield ${task}.value;
+            else ${value} = yield* ${task}.value;
+          } catch (${error}) { ${step} = ${it}.throw(${error}); continue; }
+          ${step} = ${it}.next(${value});
+        }
+        return ${step}.value;
+      } finally {
+        if (!${step}.done) ${it}.return();
+      }
+    }`).program.body[0].body;
+    body.body[0].declarations[0].init = call;
+    return body;
+  }
   const body = parser.parse(`async function wrapper() {
     const ${it} = begin();
     let ${step} = ${it}.next();
@@ -1319,6 +1518,7 @@ function compileSource(source, opts = {}) {
         pathMap,
         idRef,
         opcodeRandomization: opts.opcodeRandomization,
+        handlerVariants: opts.handlerVariants,
         handlerDecoys: opts.handlerDecoys === false ? 0 : 16,
         nestedVM: opts.nestedVM,
         doneSet: done
@@ -1328,7 +1528,9 @@ function compileSource(source, opts = {}) {
       const id = idRef.next++;
       const meta = buildMeta(em, id, {
         opcodeRandomization: opts.opcodeRandomization,
+        handlerVariants: opts.handlerVariants,
         handlerDecoys: opts.handlerDecoys === undefined ? 16 : opts.handlerDecoys,
+        decoyBytecode: opts.decoyBytecode,
         nestedVM: opts.nestedVM
       });
       allDefs.push(meta);
@@ -1352,25 +1554,36 @@ function compileSource(source, opts = {}) {
     const em = item.em;
     const meta = item.meta;
     // Preserve simple original bindings used by the lexical callbacks.
-    if (!em.scopePlan) node.params = node.params.map((_, i) => t.identifier('__warg' + i));
+    if (!em.scopePlan) {
+      // Preserve Function.length without running the original defaults twice.
+      node.params = node.params.map((param, i) => {
+        const id = t.identifier('__warg' + i);
+        if (t.isRestElement(param)) return t.restElement(id);
+        if (t.isAssignmentPattern(param)) return t.assignmentPattern(id, t.unaryExpression('void', t.numericLiteral(0)));
+        return id;
+      });
+    }
     const upCells = t.arrayExpression(em.upNames.map((nm) =>
       t.objectExpression([t.objectProperty(t.identifier('v'), t.identifier(nm))])
     ));
     const argsExpr = node.type === 'ArrowFunctionExpression'
-      ? t.arrayExpression(node.params.map((x) => t.identifier(x.name)))
+      ? t.arrayExpression(node.params.map(param => {
+        if (t.isRestElement(param)) return t.spreadElement(t.cloneNode(param.argument));
+        return t.cloneNode(t.isAssignmentPattern(param) ? param.left : param);
+      }))
       : t.identifier('arguments');
     const execCall = t.callExpression(t.identifier('__sah.exec'), [
       t.numericLiteral(meta.id), argsExpr, t.thisExpression(), upCells
     ]);
     if (em.scopePlan) execCall.arguments.push(t.booleanLiteral(false), em.scopePlan.callback);
     const originalBody = node.body;
-    node.body = node.async && !node.generator
+    node.body = node.async
       ? asyncFunctionBody(em, execCall)
       : t.blockStatement([
         t.returnStatement(node.generator ? t.yieldExpression(execCall, true) : execCall)
       ]);
+    if (t.isBlockStatement(originalBody)) node.body.directives = originalBody.directives;
     if (em.scopePlan) {
-      node.body.directives = originalBody.directives;
       // Replace only this body. Preserve the surrounding file and comments.
       source = source.slice(0, originalBody.start) + generate(node.body).code + source.slice(originalBody.end);
     }
@@ -1394,7 +1607,9 @@ function buildMiniVmDefinition(startId = 900000, opts = {}) {
   const r = compileSource(MINI_SRC, {
     startId,
     opcodeRandomization: opts.opcodeRandomization !== false,
+    handlerVariants: opts.handlerVariants,
     handlerDecoys: false,
+    decoyBytecode: 0,
     nestedVM: false
   });
   if (r.definitions.length !== 1) throw new Error('mini VM failed to compile to bytecode');

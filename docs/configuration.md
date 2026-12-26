@@ -47,7 +47,7 @@
 sah-pack schema --locale ZH_CN > webvm.schema.json
 ```
 
-将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 124 个现行字段和 62 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
+将 `"$schema": "./webvm.schema.json"` 加入同目录项目文件的顶层。请使用 UTF-8 保存。命令省略语言时使用 `ZH_CN`，另支持 `TW_ZH` 和 `Eng`。生成结果使用 Draft-07，识别 126 个现行字段和 60 个旧字段。旧字段标记为 `deprecated`、`readOnly`。字段用途见[字段索引](options.md)。升级版本后可重新生成。仓库内的[选项表](../root/sahanaz1337/sah.config.schema.json)为面板与校验程序提供元数据。
 
 面板的“查看更改”列出项目文件的字段差异。保存后可查看本次已保存的内容。单项“还原”或“撤销全部”将草稿恢复到最近一次载入或保存的状态。磁盘冲突发生后，先用“导出 JSON”下载草稿，再选择“载入磁盘版本”。重载被取消或读取失败时，草稿继续留在页面内。导出结果只含项目字段，保存配置保留已有的 UTF-8 BOM 与 CRLF 换行。
 
@@ -58,6 +58,8 @@ sah-pack schema --locale ZH_CN > webvm.schema.json
 3. 应用项目中与模板默认值不同的字段。由 `init` 复制的整份模板也可切换档位。
 4. 应用 `overrides` 中的点路径。要固定一个恰好等于模板默认值的字段，请放在这里。`strength`、`locale`、`version` 和 `$schema` 保留在顶层。
 5. 解析器沿用已有的关联开关规则。最终值可在面板或 `plan --json` 的 `resolved` 中核对。
+
+五个默认档位均将 `defense.virtualDebug.breakpointNeutralization.response` 设为 `report`。调度暂停、垃圾回收和等待异步操作都会增加耗时，单独的耗时记录不会更改业务返回值。现有项目中的显式覆盖仍按上述顺序生效。升级后请重新构建，旧产物仍使用构建时的配置。见[并行复核记录](verification.md#调度暂停与返回值一致性)。
 
 例如 `basic` 预设的 `vm.coverage` 为 0.3。要固定为模板中的 1，可写成下列配置。
 
@@ -145,6 +147,8 @@ module.exports = {
 
 脚本和运行时需同时更新。`max` 的 8 个同步解释器引擎依次接收调用，各自维护执行栈、局部变量、解码缓存和运行统计。`__sah.executionStats().engines` 中的 `decodedPrograms`、`cacheHits` 和 `instructions` 可用于核对每个引擎实际处理过的程序与指令。超出池容量的重入调用、异步函数和生成器使用独立引擎。
 
+异步函数和生成器按函数定义共享已解码的程序。每次调用仍有独立的栈、参数和局部变量。`__sah.executionStats().suspended` 返回这类调用的程序解码次数 `decodedPrograms` 和缓存复用次数 `cacheHits`。多个嵌套函数可能使用同一个内层解释器程序。缓存以定义对象为弱键，载入新定义后重新解码。
+
 `coverage.functions` 给出构建路径，`__sah.executionStats().nested` 给出实际执行次数。`calls` 统计进入内层的调用，`steps` 统计读取的内层指令，`nativeScopeCalls` 统计回到原词法环境的次数。`nativeScope` 字段表示函数在构建时保留了以下操作。
 
 | 字段值 | 适用形式 | 交给宿主的操作 |
@@ -162,14 +166,16 @@ module.exports = {
 
 | 字段 | 基础值 | max | 生效范围 |
 | --- | --- | --- | --- |
-| `vm.isa.handlerVariants` | 1 | 8 | 按实参数量选择普通函数、方法及构造器的调用路径，范围 1 至 8 |
-| `defense.response` | `perCheck` | `report` | 浏览器诊断，可选 `perCheck`、`report`、`warn` |
+| `vm.isa.handlerVariants` | 1 | 8 | 为每个语义操作码分配多套随机局部编号与语义等价 handler 变体，并按实参数量选择调用路径，范围 1 至 8 |
+| `defense.response` | `perCheck` | `decoy` | 全局防御响应，可选 `perCheck`、`report`、`warn`、`decoy`、`disrupt`、`deny` |
+| `defense.vmSelfDefense.workflowDisruption.enabled` | `true` | `true` | 启用分析流程干扰引擎 |
+| `defense.vmSelfDefense.workflowDisruption.mode` | `decoy` | `disrupt` | 流程干扰模式，可选 `report`、`decoy`、`disrupt`、`deny` |
 
-`handlerVariants` 设为 1 时，所有实参数量共用通用调用路径。设为 8 时，0 到 6 个实参各有一条专用路径，其他情况使用通用路径。选择仅由实参数量决定，各操作码没有随机处理器变体。0.10 完整模板中的 4 会覆盖 `max` 的 8。
+`handlerVariants` 设为 1 时，所有操作码共用单一处理器并走通用调用路径。设为 2 至 8 时，编译器为每个语义操作码分配对应数量的随机局部编号并在指令发射时随机抽取变体写入 `meta.vmap`，解释器按变体分派至独立实现的语义等价 handler，并同时按实参数量特化 0 到 6 参调用路径。`__sah.executionStats().variantHits` 与各引擎的 `variantHits` 记录实际命中的变体指令数。
 
 `__sah.executionStats().callHandlers` 提供 `plain`、`method` 和 `construct` 三个计数数组。下标 0 对应通用路径，下标 1 到 7 分别对应 0 到 6 个实参。数组长度等于本次构建使用的路径数。
 
-`perCheck` 沿用各检查自身的响应。`report` 只记录事件，`warn` 还会将每类事件的名字写入控制台一次。后两项覆盖单项响应，`inactive` 会列出受影响的设置。全局旧值 `decoy`、`disrupt`、`deny` 迁移为 `report` 并产生 `alias` 诊断，严格模式要求先更新配置。`defense.vmSelfDefense.workflowDisruption.mode` 仍为旧字段。可通过 `__sahDefense.snapshot().response` 确认页面使用的全局方式。
+`perCheck` 沿用各检查自身的响应。`report` 只记录事件，`warn` 还会将每类事件的名字写入控制台一次；此两项覆盖单项响应，并在 `inactive` 中列出受控字段。`decoy` 在触发主动检查时执行加密的诱饵字节码区域（`meta.decoy`）并返回类型保真的仿真结果，同时保留显式设为 `report` 的弱信号检查（如 `stackValidation`）以防合法脚本名误触发；`disrupt` 与 `deny` 分别升级为分析流程干扰与拒绝执行。`workflowDisruption.mode` 控制检测命中后的流程干扰级别：`report` 仅记录，`decoy` 输出会话内稳定的诱饵值，`disrupt` 启用跨调用动态熵漂移与移动靶探测面污染，`deny` 抛出受保护运行时异常并锁定拒绝。可通过 `__sahDefense.snapshot()` 查看 `response`、`decoyExecutions`、`decoySteps` 与 `workflowDisruption` 状态。
 
 ## 迁移到 0.13.0
 

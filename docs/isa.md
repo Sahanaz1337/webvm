@@ -2,7 +2,7 @@
 
 [构建流程](architecture.md) · [编译器](../src/compiler/index.js) · [运行时](../src/runtime/sah-runtime.js)
 
-本表依据 WebVM 0.15.0 的 `OPS` 定义，列出 0 至 70 共 71 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
+本表依据当前分支的 `OPS` 定义，列出 0 至 71 共 72 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
 
 ## 执行模型
 
@@ -20,7 +20,7 @@
 | 5 | `LOAD_ARG` | constIdx / slot | 读取槽位 a[i] |
 | 6 | `STORE_ARG` | constIdx / slot | 弹出并写入槽位 |
 | 7 | `LOAD_LOCAL` | constIdx / slot | 读取局部槽位 |
-| 8 | `STORE_LOCAL` | constIdx / slot | 弹出并写入局部槽位 |
+| 8 | `STORE_LOCAL` | slot | 弹出并写入局部槽位。负数操作数表示为 `~slot` 创建独立的词法绑定 |
 | 9 | `POP` | - | 弹栈 |
 | 10 | `DUP` | - | 复制栈顶 |
 | 11 | `SWAP` | - | 交换栈顶两项 |
@@ -29,7 +29,7 @@
 | 14 | `MUL` | - | a*b |
 | 15 | `DIV` | - | a/b |
 | 16 | `MOD` | - | a%b |
-| 17 | `POW` | - | Math.pow(a,b) |
+| 17 | `POW` | - | `a ** b`，保留原生 Number 和 BigInt 的运算规则 |
 | 18 | `BIT_AND` | - | a & b |
 | 19 | `BIT_OR` | - | a &#124; b |
 | 20 | `BIT_XOR` | - | a ^ b |
@@ -83,8 +83,19 @@
 | 68 | `YIELD_STAR` | - | 将迭代委托给另一可迭代对象 |
 | 69 | `CALL_RECEIVER` | argc | 使用求值实参前取得的方法和原接收对象调用函数 |
 | 70 | `UPDATE_VALUE` | flags | 执行数值更新，依次压入表达式结果和待写回的新值 |
+| 71 | `POS` | - | 一元正号 `+x`，对 BigInt 或 Symbol 抛出 TypeError |
 
 `UPDATE_VALUE` 的最低位为 1 时自增，为 0 时自减。第 2 位为 1 时取前置结果，为 0 时取后置结果。执行一次数值转换，保留 Number 或 BigInt 类型。随后的局部变量或闭包写入只消耗新值。
+
+## 迭代和暂停
+
+计数循环 `for (let …; …; …)` 在首次判断之前及每次更新之前复制被闭包捕获的循环变量。`continue` 也先复制再更新。同一轮创建的闭包共享该轮绑定。循环体内的词法声明与 `catch` 参数会在重新进入时创建独立绑定。
+
+`argumentCount` 记录源形参个数，限制实参写入局部槽位的范围。解构变量从所有形参之后开始分配。额外实参仍可由 `arguments` 和剩余参数读取。包装器保留默认值与剩余参数的位置以匹配 `Function.length`，默认表达式由运行时执行一次。
+
+`FOR_START` 取得迭代器并保存它的 `next`，`FOR_STEP` 逐次读取结果。`for…of` 循环体提前退出时按从内到外的顺序关闭迭代器。`continue`、自然耗尽或当前迭代器取值失败时，不额外调用该迭代器的 `return`。`for…in` 遵循原生属性枚举顺序及原型链遮蔽规则。闭包捕获循环头声明的 `let` 或 `const` 时每轮获得独立绑定，`var` 共享原绑定。
+
+同步生成器的 `yield*` 由宿主转发 `next`、`throw` 和 `return`。异步生成器在单层 VM 中执行。函数包装器区分 `await`、`yield` 和 `yield*`，等待中的值由包装器恢复，只有显式产出的值才交给调用方。`for await…of` 仍走原生回退路径。含新指令的脚本须与同一次构建的运行时一起部署。
 
 ## 语义与回退
 
@@ -108,3 +119,9 @@
 ## 相邻指令合并
 
 `vm.isa.superOps` 启用时，解释器可以把 `LOAD_LOCAL` 和紧随的 `GET_PROP`、`LOAD_LOCAL`、`PUSH_K` 或 `RET` 放在同一次分发中执行。合并仅在执行时进行，保持指令编号、求值顺序和异常所在的指令位置。`__sah.executionStats().fusedPairs` 记录实际合并次数。
+
+## 随机 handler 变体与诱饵字节码
+
+`vm.isa.handlerVariants`（1 至 8）为每个语义操作码分配多套随机局部编号，并在编译发射指令时随机选择变体索引写入 `meta.vmap`。解释器解码后按变体索引分派至语义等价的独立 handler 实现，`__sah.executionStats().variantHits` 与各引擎的 `variantHits` 统计实际执行的变体指令分布。
+
+启用 `defense.virtualDebug.decoyBytecode.enabled` 且发生诱饵响应时，运行时会解密并从 `meta.decoy.offset` 起真实执行栈安全的诱饵字节码区域（单层和嵌套定义均保留该区域），并由 `workflowDisruption.mode` 决定输出会话一致诱饵（`decoy`）、动态漂移与探测面污染（`disrupt`）或硬中断拒绝（`deny`）。`__sah.executionStats()` 中的 `decoyExecutions` 与 `decoySteps` 记录实际执行的诱饵次数与步数。

@@ -109,7 +109,7 @@
     proxyTrap: function () { return { hit: hitOf('proxyTrap') }; },
     stackFrame: function () { return { hit: hitOf('stackFrame') }; },
     devtoolsActive: function () { return { hit: hitOf('devtoolsActive') }; },
-    antiLLM: function () { return { hit: hitOf('antiLLM') || !!(defenseState() && defenseState().decoy) }; }
+    antiLLM: function () { return { hit: hitOf('antiLLM') || !!(defenseState() && (defenseState().decoy || defenseState().disrupted)) }; }
   };
 
   function defenseState() {
@@ -195,7 +195,7 @@
       if (d && requireProof && (!defenseCfg || !defenseCfg.virtualDebug || !defenseCfg.virtualDebug.antiLLM || defenseCfg.virtualDebug.antiLLM.enabled !== false)) {
         payload.r = d.runtimeProof();
       }
-      if (d && d.state && d.state.decoy) payload.d = 1;
+      if (d && d.state && (d.state.decoy || d.state.disrupted)) payload.d = 1;
       return toB64Url(JSON.stringify(payload));
     }
 

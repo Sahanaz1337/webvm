@@ -36,7 +36,7 @@
     "vm.isa.opcodeRandomization": "Opcode randomization",
     "vm.isa.enginePoolSize": "Synchronous interpreter engine pool size",
     "vm.isa.metamorphic": "Metamorphic engines",
-    "vm.isa.handlerVariants": "Function call paths by argument count",
+    "vm.isa.handlerVariants": "Randomized handler variants",
     "vm.isa.handlerDecoys": "Decoy handlers",
     "vm.isa.threadedDispatch": "Threaded dispatch",
     "vm.isa.keyedDispatch": "Keyed dispatch",
@@ -149,7 +149,7 @@
     "detectors.items.stackCheck": "Stack check",
     "defense": "Layered Defense",
     "defense.enabled": "Enable layered defense",
-    "defense.response": "Global diagnostics mode",
+    "defense.response": "Global defense response",
     "defense.vmSelfDefense.integrity.enabled": "Code integrity verification",
     "defense.vmSelfDefense.integrity.mode": "Integrity failure response",
     "defense.vmSelfDefense.integrity.checkInterval": "Integrity check interval (ms)",
@@ -281,7 +281,16 @@
     "defense.response": {
       "perCheck": "Use each check’s settings",
       "report": "Record diagnostics and preserve results",
-      "warn": "Record diagnostics, warn in the local console and preserve results"
+      "warn": "Record diagnostics, warn in the local console and preserve results",
+      "decoy": "Decoy response (execute decoy bytecode and return plausible results)",
+      "disrupt": "Workflow disruption (drifting decoy outputs and inspection poisoning)",
+      "deny": "Deny execution (throw protected runtime error)"
+    },
+    "defense.vmSelfDefense.workflowDisruption.mode": {
+      "report": "Report only",
+      "decoy": "Session-stable decoy",
+      "disrupt": "Analysis workflow disruption",
+      "deny": "Deny execution"
     },
     "runtime.requestBudget": {
       "session": "Session",

@@ -253,6 +253,104 @@ function loadCompiled(sb, src, opts = {}) {
     assert.strictEqual(sb.out, 42, 'packed JS still executes correctly');
   });
 
+  await t('12. workflowDisruption mode=disrupt drifts outputs and poisons inspection surface', () => {
+    const sb = makeSandbox({
+      enabled: true,
+      response: 'decoy',
+      vmSelfDefense: {
+        proxyTraps: { enabled: true, mode: 'decoy' },
+        workflowDisruption: { enabled: true, mode: 'disrupt', decoyCycles: 3 }
+      }
+    });
+    const r = loadCompiled(sb, 'function secretCalc(a){ return a * 19 + 42; }', {
+      handlerDecoys: 8, decoyBytecode: 8, handlerVariants: 4, nestedVM: false
+    });
+    const id = r.definitions[0].id;
+    assert.strictEqual(sb.__sah.exec(id, [3], null), 99, 'normal call stays exact');
+    sb.__sahDefense.trip('antiLLM');
+    const snap = sb.__sahDefense.snapshot();
+    assert.strictEqual(snap.decoy, true);
+    assert.strictEqual(snap.disrupted, true);
+    assert.strictEqual(snap.workflowDisruption.mode, 'disrupt');
+    const v1 = sb.__sah.exec(id, [3], null);
+    const v2 = sb.__sah.exec(id, [3], null);
+    const v3 = sb.__sah.exec(id, [3], null);
+    assert.notStrictEqual(v1, 99);
+    assert.notStrictEqual(v1, v2, 'disrupt mode drifts across calls');
+    assert.notStrictEqual(v2, v3, 'disrupt mode continues drifting');
+    const reg1 = sb.__sah.registry;
+    const reg2 = sb.__sah.registry;
+    assert.notStrictEqual(reg1.fn_1.consts[0], reg2.fn_1.consts[0], 'decoy registry mutates on repeated inspection');
+    assert.notStrictEqual(sb.__sah.unmask(), sb.__sah.unmask(), 'unmask output rotates under disruption');
+    assert(Object.keys(sb.__sah).some((k) => k.indexOf('__sahEpoch_') === 0), 'dynamic epoch canary key injected');
+    const stats = sb.__sah.executionStats();
+    assert(stats.decoyExecutions >= 3 && stats.decoySteps > 0, 'decoy bytecode region executed during disruption');
+    const hdr = sb.__sahGuard.createClient(sb, {
+      enabledMap: { webdriver: false, cdp: false }, weights: {}, requireRuntimeProof: false
+    }).buildAttestHeader();
+    const decoded = srv.decodeAttestFull(hdr);
+    assert.strictEqual(decoded.d, 1, 'disrupted state sets decoy flag in attest');
+    assert.strictEqual(decoded.b.antiLLM, 1, 'antiLLM detector bit set');
+  });
+
+  await t('13. workflowDisruption mode=deny, mode=report and enabled=false honor configured policy', () => {
+    const sbDeny = makeSandbox({
+      enabled: true,
+      response: 'decoy',
+      vmSelfDefense: { workflowDisruption: { enabled: true, mode: 'deny', decoyCycles: 2 } }
+    });
+    loadCompiled(sbDeny, 'function fnA(x){ return x + 1; }');
+    assert.throws(() => sbDeny.__sahDefense.trip('vmIntegrity', 'decoy'), /SAH: protected runtime/);
+    assert.strictEqual(sbDeny.__sahDefense.snapshot().denied, true);
+    assert.throws(() => sbDeny.fnA(5), /SAH: protected runtime/);
+
+    const sbReport = makeSandbox({
+      enabled: true,
+      response: 'perCheck',
+      vmSelfDefense: { workflowDisruption: { enabled: true, mode: 'report', decoyCycles: 2 } }
+    });
+    loadCompiled(sbReport, 'function fnB(x){ return x + 2; }');
+    sbReport.__sahDefense.trip('workflowDisruption', 'decoy');
+    assert.strictEqual(sbReport.__sahDefense.snapshot().decoy, false);
+    assert.strictEqual(sbReport.fnB(5), 7, 'workflowDisruption mode=report preserves result');
+
+    const sbOff = makeSandbox({
+      enabled: true,
+      response: 'decoy',
+      vmSelfDefense: { workflowDisruption: { enabled: false, mode: 'disrupt', decoyCycles: 4 } }
+    });
+    const rOff = loadCompiled(sbOff, 'function fnC(x){ return x + 10; }');
+    sbOff.__sahDefense.trip('antiLLM', 'decoy');
+    assert.strictEqual(sbOff.__sahDefense.snapshot().disrupted, false, 'disabled workflowDisruption does not enter disrupt mode');
+    const a = sbOff.__sah.exec(rOff.definitions[0].id, [1], null);
+    const b = sbOff.__sah.exec(rOff.definitions[0].id, [1], null);
+    assert.notStrictEqual(a, 11);
+    assert.strictEqual(a, b, 'disabled workflowDisruption stays session-stable decoy');
+  });
+
+  await t('14. nested and single functions both execute decoy bytecode and tolerate BigInt/cyclic args', () => {
+    const sb = makeSandbox({
+      enabled: true,
+      response: 'decoy',
+      vmSelfDefense: { workflowDisruption: { enabled: true, mode: 'decoy', decoyCycles: 2 } }
+    });
+    const r = loadCompiled(sb, 'function nestedCalc(a){ return a + 7; }', {
+      nestedVM: true, handlerDecoys: 6, decoyBytecode: 6, handlerVariants: 4
+    });
+    const def = r.definitions[0];
+    assert(def.nested, 'compiled as nested function');
+    assert(def.decoy && def.decoy.offset === 2, 'nested function preserves decoy bytecode region');
+    sb.__sahDefense.trip('antiLLM', 'decoy');
+    const cyclic = {};
+    cyclic.self = cyclic;
+    const out1 = sb.__sah.exec(def.id, [42n, cyclic], null);
+    const out2 = sb.__sah.exec(def.id, [42n, cyclic], null);
+    assert.strictEqual(out1, out2, 'decoy handles BigInt and cyclic arguments cleanly');
+    const stats = sb.__sah.executionStats();
+    assert.strictEqual(stats.decoyExecutions, 2);
+    assert(stats.decoySteps > 0, 'nested function ran decoy bytecode steps: ' + stats.decoySteps);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

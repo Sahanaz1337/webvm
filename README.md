@@ -116,7 +116,7 @@ npx sah-pack plan --json
 
 | 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 124 个现行字段、62 个旧字段的迁移信息、五档预设与三套翻译 |
+| [配置目录](root/sahanaz1337/) | 126 个现行字段、60 个旧字段的迁移信息、五档预设与三套翻译 |
 | [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
 | [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
 | [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |
@@ -130,4 +130,10 @@ npx sah-pack plan --json
 npm --prefix integration ci --ignore-scripts
 npm run test:integration
 npm run bench -- --runs 7
+npm run bench:suspended -- --runs 7 --count 1000
+npm run bench:profiles -- --runs 7 --count 1000
 ```
+
+`bench:profiles` 对照原生 JavaScript 和五个默认档位，输出逐轮耗时、中位数和每个函数的构建路径。见[五档性能和语义复测](docs/verification.md#五档性能和语义复测)。
+
+`bench:suspended` 分别测量异步函数和同步生成器。可加 `--baseline <原版本检出目录>` 对同一输入交替计时。详见[复现方法](docs/verification.md#异步函数与生成器基准测试)。

@@ -125,13 +125,19 @@ function inactiveOptions(cfg) {
     }
   }
   if (!cfg.defense.enabled) inactive['defense.response'] = 'defense.enabled';
-  if (cfg.defense.enabled && cfg.defense.response !== 'perCheck') {
+  const diagnosticOnly = cfg.defense.response === 'report' || cfg.defense.response === 'warn';
+  if (cfg.defense.enabled && diagnosticOnly) {
     for (const path of [
       'defense.vmSelfDefense.integrity.mode', 'defense.vmSelfDefense.hookDetection.mode',
       'defense.vmSelfDefense.proxyTraps.mode', 'defense.vmSelfDefense.stackValidation.mode',
+      'defense.vmSelfDefense.workflowDisruption.mode',
       'defense.vmSelfDefense.workflowDisruption.decoyCycles',
       'defense.virtualDebug.devtools.response', 'defense.virtualDebug.breakpointNeutralization.response'
     ]) inactive[path] = 'defense.response';
+  }
+  if (cfg.defense.enabled && !diagnosticOnly && !cfg.defense.vmSelfDefense.workflowDisruption.enabled) {
+    inactive['defense.vmSelfDefense.workflowDisruption.mode'] = 'defense.vmSelfDefense.workflowDisruption.enabled';
+    inactive['defense.vmSelfDefense.workflowDisruption.decoyCycles'] = 'defense.vmSelfDefense.workflowDisruption.enabled';
   }
   if (!cfg.shell.enabled) inactive['shell.integrity.enabled'] = 'shell.enabled';
   if (cfg.vm.enabled && cfg.vm.include.length) {
