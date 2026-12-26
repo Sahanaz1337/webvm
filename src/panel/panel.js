@@ -1,0 +1,397 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const copy = value => JSON.parse(JSON.stringify(value));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const has = (obj, key) => Object.hasOwn(obj || {}, key);
+const get = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+const locales = ['ZH_CN', 'TW_ZH', 'Eng'];
+const strings = {
+  title: ['构建配置', '建置設定', 'Build settings'],
+  hint: ['切换档位后，下方显示合并配置后的生效值。', '切換強度後，下方會顯示合併後的設定值。', 'Values below reflect the preset and your configuration.'],
+  search: ['搜索名称或配置路径', '搜尋名稱或設定路徑', 'Search by name or path'],
+  modified: ['仅看已修改', '只看已修改', 'Changes only'],
+  save: ['保存配置', '儲存設定', 'Save settings'],
+  saved: ['已保存', '已儲存', 'Saved'],
+  saving: ['保存中…', '儲存中…', 'Saving…'],
+  pending: ['有未保存的更改', '有尚未儲存的變更', 'Unsaved changes'],
+  reset: ['还原', '還原', 'Revert'],
+  invalid: ['请修正标记的字段', '請修正標記的欄位', 'Check the highlighted fields'],
+  array: ['请输入 JSON 字符串数组', '請輸入 JSON 字串陣列', 'Enter a JSON array of strings'],
+  string: ['路径不能为空', '路徑不可留空', 'Enter a path'],
+  object: ['请输入有效的 JSON 对象', '請輸入有效的 JSON 物件', 'Enter a valid JSON object'],
+  integer: ['请输入整数', '請輸入整數', 'Enter an integer'],
+  number: ['请输入数字', '請輸入數字', 'Enter a number'],
+  conflict: ['配置文件已在其他位置更改。请先保留本页更改，再刷新页面核对。', '設定檔已在其他地方修改。請先保留本頁變更，再重新整理核對。', 'The file changed on disk. Copy your edits before reloading to compare.'],
+  empty: ['没有符合条件的选项', '沒有符合條件的選項', 'No matching settings'],
+  all: ['全部选项', '全部選項', 'All settings'],
+  project: ['项目与路径', '專案與路徑', 'Project & paths'],
+  shell: ['外壳', '外殼', 'Shell'],
+  vm: ['虚拟机', '虛擬機', 'Virtual machine'],
+  ast: ['代码转换', '程式碼轉換', 'Code transforms'],
+  detectors: ['检测器', '偵測器', 'Detectors'],
+  protocol: ['协议', '通訊協定', 'Protocol'],
+  server: ['服务端', '伺服器', 'Server'],
+  runtime: ['运行时', '執行階段', 'Runtime'],
+  defense: ['防护', '防護', 'Defense'],
+  overrides: ['显式覆盖', '明確覆寫', 'Overrides']
+};
+
+let state, draft, resolved, language, dictionary, active = 'project';
+let saving = false, saved = false, requestId = 0, localeId = 0, timer;
+const rows = new Map();
+const groups = new Map();
+const invalid = new Set();
+const t = key => strings[key]?.[locales.indexOf(language)] || key;
+const label = key => dictionary.options[key] || key;
+
+function element(tag, parent, className) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+
+async function request(url, config, headers) {
+  const response = await fetch(url, config === undefined ? {} : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(config)
+  });
+  if (response.status === 409) throw new Error(t('conflict'));
+  const body = await response.json();
+  if (!response.ok || body.ok === false) {
+    throw new Error(body.errors?.join('\n') || body.error || response.statusText);
+  }
+  return body;
+}
+
+function notice(error) {
+  $('notice').hidden = !error;
+  $('notice').textContent = error?.message || '';
+}
+
+// Only touch schema paths. Unchanged settings keep their original representation,
+// including the distinction between a preset default and an explicit override.
+function set(obj, path, value) {
+  const keys = path.split('.');
+  const key = keys.pop();
+  const parents = [];
+  for (const part of keys) {
+    parents.push([obj, part]);
+    obj = obj[part] ??= {};
+  }
+  if (value === undefined) delete obj[key];
+  else obj[key] = value;
+  for (const [parent, part] of parents.reverse()) {
+    if (Object.keys(parent[part]).length === 0) delete parent[part];
+  }
+}
+
+function override(path, value) {
+  draft.overrides ??= {};
+  if (value === undefined) delete draft.overrides[path];
+  else draft.overrides[path] = value;
+  if (!state.cfg.overrides && !Object.keys(draft.overrides).length) delete draft.overrides;
+}
+
+function revert(path) {
+  invalid.delete(path);
+  set(draft, path, get(state.cfg, path));
+  if (path === 'overrides' && draft.overrides) draft.overrides = copy(draft.overrides);
+  if (path !== 'overrides') override(path, state.cfg.overrides?.[path]);
+  refresh();
+  preview(0);
+}
+
+function changed(path) {
+  return invalid.has(path) || !same(get(draft, path), get(state.cfg, path))
+    || !same(draft.overrides?.[path], state.cfg.overrides?.[path]);
+}
+
+function parse(option, input) {
+  switch (option.type) {
+    case 'boolean': return input.checked;
+    case 'array':
+    case 'object': {
+      const value = JSON.parse(input.value);
+      if (option.type === 'array') {
+        if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw Error();
+      } else if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
+      return value;
+    }
+    case 'integer':
+    case 'number': {
+      const value = input.valueAsNumber;
+      if (!Number.isFinite(value) || (option.type === 'integer' && !Number.isSafeInteger(value))) throw Error();
+      if (value < option.min || value > option.max) throw Error();
+      return value;
+    }
+    case 'string':
+      if (['input', 'output'].includes(option.path) && !input.value.trim()) throw Error();
+      return input.value;
+    default: return input.value;
+  }
+}
+
+function edit({ option, input }) {
+  const path = option.path;
+  saved = false;
+  let value;
+  try {
+    value = parse(option, input);
+  } catch {
+    invalid.add(path);
+    updateStatus();
+    return;
+  }
+  invalid.delete(path);
+  const preset = state.profiles[draft.strength ?? state.strength];
+  if (has(draft.overrides, path) ||
+      (has(preset, path) && same(value, option.default) && !same(value, preset[path]))) {
+    override(path, value);
+  } else {
+    set(draft, path, value);
+  }
+  updateStatus();
+  preview(180);
+}
+
+function preview(delay) {
+  saved = false;
+  const id = ++requestId;
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    try {
+      const response = await request('/api/resolve', draft);
+      if (id !== requestId) return;
+      resolved = response.resolved;
+      notice(null);
+      refresh();
+    } catch (error) {
+      if (id === requestId) notice(error);
+    }
+  }, delay);
+}
+
+async function save() {
+  if ($('save').disabled) return;
+  clearTimeout(timer);
+  ++requestId;
+  ++localeId;
+  $('locale').value = language;
+  saving = true;
+  updateStatus();
+  try {
+    const result = await request('/api/config', draft, { 'x-config-revision': state.revision });
+    state.cfg = copy(draft);
+    state.revision = result.revision;
+    state.strength = result.resolved.strength;
+    state.i18n = dictionary;
+    resolved = result.resolved;
+    saved = true;
+    notice(null);
+    refresh();
+  } catch (error) {
+    notice(error);
+  } finally {
+    saving = false;
+    updateStatus();
+    if (!$('notice').hidden) $('notice').scrollIntoView({ block: 'center' });
+  }
+}
+
+function createGroup(key) {
+  const button = element('button', $('groups'));
+  button.onclick = () => {
+    active = key;
+    filter();
+    $('groups').scrollIntoView({ block: 'nearest' });
+  };
+  const group = { button, name: element('span', button), count: element('small', button) };
+  if (key !== 'all') {
+    group.section = element('section', $('fields'), 'card');
+    const head = element('div', group.section, 'section');
+    group.title = element('h2', head);
+    group.total = element('small', head);
+  }
+  groups.set(key, group);
+  return group;
+}
+
+function createField(option) {
+  const { path, type } = option;
+  const prefix = path.split('.')[0];
+  const key = ['input', 'output', 'target'].includes(prefix) ? 'project' : prefix;
+  const group = groups.get(key) || createGroup(key);
+  const root = element('div', group.section, 'row ' + type);
+  const description = element('div', root);
+  const name = element('div', description, 'name');
+  const caption = element('label', name);
+  const reset = element('button', name);
+  reset.onclick = () => revert(path);
+  element('code', description).textContent = path;
+  const control = element('div', root, 'control');
+  const tag = type === 'enum' ? 'select' : ['array', 'object'].includes(type) ? 'textarea' : 'input';
+  const input = element(tag, control);
+  input.id = caption.htmlFor = 'option-' + path;
+  if (tag === 'input') {
+    input.type = type === 'boolean' ? 'checkbox' : type === 'string' ? 'text' : 'number';
+    if (input.type === 'number') {
+      input.step = type === 'integer' ? '1' : 'any';
+      if (option.min !== undefined) input.min = option.min;
+      if (option.max !== undefined) input.max = option.max;
+    }
+  }
+  if (tag === 'textarea') input.spellcheck = false;
+  const error = element('small', control);
+  error.id = 'error-' + path;
+  input.setAttribute('aria-describedby', error.id);
+  const row = { group, root, caption, reset, option, input, error };
+  rows.set(path, row);
+  input.oninput = () => edit(row);
+}
+
+function populate(select, option) {
+  const path = option.path;
+  const enums = dictionary.enums;
+  const names = enums[path] || enums[path.split('.').pop()] || enums[path.slice(0, path.lastIndexOf('.'))] || {};
+  select.replaceChildren(...option.enum.map(value => new Option(names[value] || value, value)));
+}
+
+function translate() {
+  document.documentElement.lang = { ZH_CN: 'zh-CN', TW_ZH: 'zh-TW', Eng: 'en' }[language];
+  document.title = 'WebVM · ' + t('title');
+  for (const el of document.querySelectorAll('[data-i]')) el.textContent = t(el.dataset.i);
+  $('search').placeholder = t('search');
+  $('search').setAttribute('aria-label', t('search'));
+  $('locale').setAttribute('aria-label', label('locale'));
+  populate($('locale'), { path: 'locale', enum: locales });
+  $('locale').value = language;
+  $('strength-label').textContent = label('strength');
+  for (const button of $('strength').children) button.textContent = dictionary.enums.strength[button.value] || button.value;
+  for (const [key, group] of groups) {
+    group.name.textContent = t(key);
+    if (group.title) group.title.textContent = t(key);
+  }
+  for (const [path, row] of rows) {
+    row.caption.textContent = label(path);
+    row.reset.textContent = t('reset');
+    row.reset.setAttribute('aria-label', t('reset') + ' · ' + label(path));
+    if (row.option.type === 'enum') populate(row.input, row.option);
+  }
+  refresh();
+}
+
+async function changeLocale() {
+  const next = $('locale').value;
+  const id = ++localeId;
+  try {
+    const data = await request('/api/i18n?locale=' + encodeURIComponent(next));
+    if (id !== localeId || saving) return;
+    language = next;
+    dictionary = data;
+    set(draft, 'locale', (state.cfg.locale ?? state.i18n.locale) === next ? state.cfg.locale : next);
+    saved = false;
+    translate();
+  } catch (error) {
+    if (id !== localeId) return;
+    $('locale').value = language;
+    notice(error);
+  }
+}
+
+function filter() {
+  const search = $('search').value.trim().toLowerCase();
+  const modified = $('modified').checked;
+  for (const group of groups.values()) group.size = 0;
+  for (const [path, row] of rows) {
+    const match = (!modified || changed(path)) && (path + ' ' + row.caption.textContent).toLowerCase().includes(search);
+    if (match) {
+      row.group.size++;
+      groups.get('all').size++;
+    }
+    row.root.hidden = !match || (active !== 'all' && row.group !== groups.get(active));
+  }
+  for (const [key, group] of groups) {
+    group.count.textContent = group.size;
+    group.button.setAttribute('aria-current', String(active === key));
+    if (group.section) {
+      group.total.textContent = group.size;
+      group.section.hidden = !group.size || (active !== 'all' && active !== key);
+    }
+  }
+  $('empty').hidden = groups.get(active).size > 0;
+}
+
+function dirty() {
+  return invalid.size > 0 || !same(draft, state.cfg);
+}
+
+function updateStatus() {
+  const pending = dirty();
+  $('app').inert = saving;
+  $('locale').disabled = saving;
+  $('save').disabled = !pending || !!invalid.size || saving;
+  $('status').textContent = saving ? t('saving') : invalid.size ? t('invalid') : pending ? t('pending') : saved ? t('saved') : '';
+  $('status').classList.toggle('pending', pending);
+  for (const [path, row] of rows) {
+    row.reset.hidden = !changed(path);
+    const { type, min, max } = row.option;
+    const range = min !== undefined && max !== undefined ? ' (' + min + ' – ' + max + ')' : '';
+    row.error.textContent = invalid.has(path) ? t(type) + range : '';
+    row.input.setAttribute('aria-invalid', String(invalid.has(path)));
+  }
+  for (const button of $('strength').children) {
+    button.setAttribute('aria-pressed', String(button.value === (draft.strength ?? state.strength)));
+  }
+}
+
+function refresh() {
+  for (const [path, { input, option }] of rows) {
+    if (invalid.has(path) || (document.activeElement === input && ['number', 'text', 'textarea'].includes(input.type))) continue;
+    const value = path === 'overrides' ? draft.overrides || {} : get(resolved, path);
+    if (option.type === 'boolean') input.checked = value;
+    else input.value = typeof value === 'object' ? JSON.stringify(value, null, 2) : value;
+  }
+  updateStatus();
+  filter();
+}
+
+async function boot() {
+  state = await request('/api/state');
+  draft = copy(state.cfg);
+  resolved = state.resolved;
+  dictionary = state.i18n;
+  language = resolved.locale;
+  $('file').textContent = state.path;
+  createGroup('all');
+  for (const option of state.schema.options) {
+    if (option.path === 'strength') {
+      for (const value of option.enum) {
+        const button = element('button', $('strength'));
+        button.value = value;
+        button.onclick = () => {
+          set(draft, 'strength', value === state.strength ? state.cfg.strength : value);
+          preview(0);
+          updateStatus();
+        };
+      }
+    } else if (!['locale', 'version'].includes(option.path)) createField(option);
+  }
+  $('search').oninput = $('modified').onchange = () => {
+    active = 'all';
+    filter();
+  };
+  $('locale').onchange = changeLocale;
+  $('save').onclick = save;
+  window.addEventListener('beforeunload', event => {
+    if (!dirty()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  translate();
+  $('app').hidden = false;
+}
+
+boot().catch(notice);

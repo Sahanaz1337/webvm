@@ -10,11 +10,25 @@ const { resolveConfigObject, detectorConfigMaps } = require('../config/resolve')
 function walk(dir, base = dir, out = []) {
   for (const name of fs.readdirSync(dir).sort()) {
     const p = path.join(dir, name);
-    const st = fs.statSync(p);
+    const st = fs.lstatSync(p);
+    if (!st.isFile() && !st.isDirectory()) throw new Error('Unsupported link or special file: ' + p);
     if (st.isDirectory()) walk(p, base, out);
     else out.push(path.relative(base, p));
   }
   return out;
+}
+
+// Resolve the existing ancestor even when the output directory is new.
+function physicalPath(dir) {
+  if (fs.existsSync(dir)) return fs.realpathSync(dir);
+  const parent = path.dirname(dir);
+  if (parent === dir) throw new Error('Invalid path: ' + dir);
+  return path.join(physicalPath(parent), path.basename(dir));
+}
+
+function inside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
 }
 
 function posixRel(fromFile, targetRel) {
@@ -23,13 +37,13 @@ function posixRel(fromFile, targetRel) {
 }
 
 function injectTags(html, tags) {
-  if (!tags || html.indexOf('sah-runtime.js') !== -1) return html;
-  const headMatch = html.match(/<head[^>]*>/i);
+  if (!tags || html.includes(tags)) return html;
+  const headMatch = html.match(/<head(?=\s|>)[^>]*>/i);
   if (headMatch) {
     const at = headMatch.index + headMatch[0].length;
     return html.slice(0, at) + '\n' + tags + html.slice(at);
   }
-  const bodyMatch = html.match(/<body[^>]*>/i);
+  const bodyMatch = html.match(/<body(?=\s|>)[^>]*>/i);
   if (bodyMatch) {
     const at = bodyMatch.index + bodyMatch[0].length;
     return html.slice(0, at) + '\n' + tags + html.slice(at);
@@ -38,22 +52,32 @@ function injectTags(html, tags) {
 }
 
 /**
- * Pack a front-end build output directory. Every config toggle is honored.
+ * Pack a front-end build output directory. Plugins may run in place.
  * @param {object} opts { input, output, config }
  */
 function pack(opts) {
   const input = path.resolve(opts.input);
   const output = path.resolve(opts.output);
-  const config = resolveConfigObject(opts.config || {});
-  if (!fs.existsSync(input)) throw new Error('input directory not found: ' + input);
+  const config = resolveConfigObject(opts.config);
+  if (!fs.existsSync(input) || !fs.statSync(input).isDirectory()) throw new Error('input directory not found: ' + input);
+  const src = physicalPath(input);
+  const dest = physicalPath(output);
+  if (inside(src, dest) || inside(dest, src)) throw new Error('Input and output directories must not overlap');
+  const inPlace = !path.relative(src, dest);
+  const previous = !inPlace && fs.existsSync(output) ? walk(output) : [];
+  const files = walk(input);
+  const reserved = ['sah-runtime.js', 'sah-guard.js', 'sah-manifest.json'];
+  const collision = files.find(name => reserved.includes(name));
+  if (collision) throw new Error('Reserved file in input: ' + collision + '. Start with a fresh build.');
   fs.mkdirSync(output, { recursive: true });
 
   const guardEnabled = !config.detectors || config.detectors.mode !== 'off';
   const vmEnabled = !!(config.vm && config.vm.enabled);
-  const files = walk(input);
+  const astEnabled = ['stringArray', 'identifierRenaming', 'controlFlowFlattening', 'deadCode']
+    .some(key => config.ast[key].enabled);
   const definitions = [];
   const htmlJobs = [];
-  const summary = { files: 0, transformed: 0, virtualized: 0, skipped: [], manifest: {} };
+  const summary = { files: 0, transformed: 0, virtualized: 0, skipped: [], manifest: Object.create(null), generated: [], warnings: [] };
   let nextId = 1;
 
   for (const rel of files) {
@@ -64,7 +88,10 @@ function pack(opts) {
     const ext = path.extname(rel).toLowerCase();
     summary.files++;
 
-    if (ext === '.js' && relPosix !== 'sah-runtime.js' && relPosix !== 'sah-guard.js') {
+    if ((ext === '.js' && !vmEnabled && !astEnabled) || (ext === '.html' && !vmEnabled && !guardEnabled)) {
+      if (!inPlace) fs.copyFileSync(srcPath, outPath);
+      if (ext === '.js') summary.skipped.push(relPosix);
+    } else if (ext === '.js') {
       const code = fs.readFileSync(srcPath, 'utf8');
       let outCode = code;
       if (vmEnabled) {
@@ -95,7 +122,7 @@ function pack(opts) {
         } else summary.skipped.push(relPosix);
       } else summary.skipped.push(relPosix);
 
-      if (config.ast) {
+      if (astEnabled) {
         try {
           outCode = obfuscateAst(outCode, {
             stringArray: !!(config.ast.stringArray && config.ast.stringArray.enabled),
@@ -108,7 +135,9 @@ function pack(opts) {
             deadCode: !!(config.ast.deadCode && config.ast.deadCode.enabled),
             deadCodeRate: config.ast.deadCode ? config.ast.deadCode.rate : 0.2
           });
-        } catch (e) { /* AST pass fallback: keep previous output */ }
+        } catch {
+          summary.warnings.push('AST transformation skipped: ' + relPosix);
+        }
       }
       fs.writeFileSync(outPath, outCode + '\n', 'utf8');
     } else if (ext === '.html') {
@@ -116,7 +145,7 @@ function pack(opts) {
       fs.writeFileSync(outPath, fs.readFileSync(srcPath, 'utf8'), 'utf8');
       htmlJobs.push({ outPath, relPosix, wantInline });
     } else {
-      if (srcPath !== outPath) fs.copyFileSync(srcPath, outPath);
+      if (!inPlace) fs.copyFileSync(srcPath, outPath);
     }
   }
 
@@ -146,6 +175,7 @@ function pack(opts) {
     }
     const registrySrc = definitions.map((d) => `__sah.define(${d.id}, ${JSON.stringify(d)});`).join('\n') + miniLine;
     runtimeSrc += '\n' + registrySrc + '\n';
+    summary.generated.push('sah-runtime.js');
     fs.writeFileSync(path.join(output, 'sah-runtime.js'), runtimeSrc, 'utf8');
   }
 
@@ -157,6 +187,7 @@ function pack(opts) {
     const fpHeader = (config.protocol && config.protocol.fingerprintHeader && config.protocol.fingerprintHeader.enabled !== false && config.protocol.fingerprintHeader.name) || 'X-SA-Fp';
     const antiLLM = (config.defense && config.defense.virtualDebug && config.defense.virtualDebug.antiLLM) || {};
     const autoInit = `\n;(function(){if(typeof window==='undefined'||!window.__sahGuard)return;window.__SAH_GUARD__=window.__sahGuard.createClient(window,{enabledMap:${JSON.stringify(dm.enabledMap)},weights:${JSON.stringify(dm.weights)},headerName:${JSON.stringify(headerName)},fingerprintHeader:${JSON.stringify(fpHeader)},requireRuntimeProof:${antiLLM.enabled !== false},defenseConfig:${JSON.stringify(config.defense || null)}});window.__sahGuard.startSampling(window);window.__SAH_GUARD__.attach(window.fetch);})();`;
+    summary.generated.push('sah-guard.js');
     fs.writeFileSync(path.join(output, 'sah-guard.js'), guardSrc + autoInit, 'utf8');
   }
 
@@ -177,16 +208,19 @@ function pack(opts) {
     fs.writeFileSync(job.outPath, html, 'utf8');
   }
 
-  // manifest integrity
-  if (config.shell && config.shell.enabled !== false && config.shell.integrity && config.shell.integrity.enabled !== false) {
-    const manifest = {};
-    for (const rel of walk(output)) {
-      if (path.basename(rel) === 'sah-manifest.json') continue;
-      manifest[rel.replace(/\\/g, '/')] = crypto.createHash('sha256').update(fs.readFileSync(path.join(output, rel))).digest('hex');
+  // Report and hash this build only. Never remove unrelated files from an existing output.
+  const written = new Set([...files.map(rel => rel.split(path.sep).join('/')), ...summary.generated]);
+  if (config.shell.enabled && config.shell.integrity.enabled) {
+    for (const rel of [...written].sort()) {
+      summary.manifest[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(output, rel))).digest('hex');
     }
-    fs.writeFileSync(path.join(output, 'sah-manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+    summary.generated.push('sah-manifest.json');
+    written.add('sah-manifest.json');
+    fs.writeFileSync(path.join(output, 'sah-manifest.json'), JSON.stringify(summary.manifest, null, 2), 'utf8');
   }
-
+  for (const rel of previous) {
+    if (!written.has(rel.split(path.sep).join('/'))) summary.warnings.push('Pre-existing output left untouched: ' + rel);
+  }
   return summary;
 }
 

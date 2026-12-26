@@ -1,12 +1,9 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+const { assertConfig } = require('./validate');
+const full = require('../../root/sahanaz1337/sah.config.full.json');
+const { presets: profiles } = require('../../root/sahanaz1337/sah.profiles.json');
 
-const ROOT = path.resolve(__dirname, '..', '..');
-const CFG_DIR = path.join(ROOT, 'root', 'sahanaz1337');
-
-function readJson(p) { return JSON.parse(fs.readFileSync(p, 'utf8')); }
 function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
@@ -21,6 +18,7 @@ function flatten(obj, prefix = '', out = {}) {
 
 function setPath(obj, dotted, value) {
   const parts = dotted.split('.');
+  if (parts.some(k => !k || ['__proto__', 'prototype', 'constructor'].includes(k))) throw new Error('Invalid config path');
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     if (!isObj(cur[parts[i]])) cur[parts[i]] = {};
@@ -29,25 +27,16 @@ function setPath(obj, dotted, value) {
   cur[parts[parts.length - 1]] = value;
 }
 
-function deepMerge(base, patch) {
-  const out = clone(base);
-  for (const k of Object.keys(patch || {})) {
-    if (isObj(patch[k]) && isObj(out[k])) out[k] = deepMerge(out[k], patch[k]);
-    else out[k] = clone(patch[k]);
-  }
-  return out;
-}
-
 /**
  * Resolve effective config from user config:
  *   full defaults -> strength preset -> user fields that differ from full defaults -> overrides (dot paths)
  * Explicit `overrides` always win. Values explicitly changed in the file win over preset.
  */
 function resolveConfigObject(userCfg = {}, opts = {}) {
-  const full = readJson(path.join(CFG_DIR, 'sah.config.full.json'));
-  const profiles = readJson(path.join(CFG_DIR, 'sah.profiles.json')).presets;
-  const strength = opts.strength || userCfg.strength || 'standard';
-  const preset = profiles[strength] || {};
+  assertConfig(userCfg);
+  if (opts.strength !== undefined) assertConfig({ strength: opts.strength });
+  const strength = opts.strength ?? userCfg.strength ?? full.strength;
+  const preset = profiles[strength];
   const base = clone(full);
 
   // apply preset flat overrides (dotted keys)
@@ -55,16 +44,17 @@ function resolveConfigObject(userCfg = {}, opts = {}) {
 
   // user fields differing from full template
   const fullFlat = flatten(full);
-  const userFlat = flatten(userCfg);
+  const { overrides = {}, ...fields } = userCfg;
+  const userFlat = flatten(fields);
   for (const [p, v] of Object.entries(userFlat)) {
-    if (p === 'overrides' || p === 'strength' || p === 'locale' || p === 'version') continue;
+    if (p === 'strength' || isObj(v)) continue;
     if (JSON.stringify(v) !== JSON.stringify(fullFlat[p])) setPath(base, p, clone(v));
   }
   // explicit overrides map always wins
-  for (const [k, v] of Object.entries(userCfg.overrides || {})) setPath(base, k, clone(v));
+  base.overrides = clone(overrides);
+  for (const [k, v] of Object.entries(overrides)) setPath(base, k, clone(v));
 
   base.strength = strength;
-  if (userCfg.locale) base.locale = userCfg.locale;
 
   // Harmonize legacy/related toggles with the layered defense block
   if (base.defense) {
@@ -79,6 +69,7 @@ function resolveConfigObject(userCfg = {}, opts = {}) {
       if (base.protocol.fingerprintHeader.enabled === false) base.defense.virtualDebug.fingerprint.enabled = false;
     }
   }
+  assertConfig(base);
   return base;
 }
 

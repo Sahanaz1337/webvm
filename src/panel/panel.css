@@ -1,0 +1,108 @@
+:root {
+  --ink: #182439;
+  --muted: #566881;
+  --line: #dae1eb;
+  --accent: #3054ca;
+  --tint: #e9eeff;
+  --error: #af2435;
+  background: #f5f7fb;
+  color: var(--ink);
+  font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, p { margin: 0; }
+.wrap { width: min(1080px, 92%); margin: auto; }
+header { background: white; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.bar, .brand, .intro, .preset, .tools, .search, .filter, nav button, .section, .name { display: flex; align-items: center; gap: 12px; }
+.bar { min-height: 72px; }
+.brand { gap: 9px; font-size: 21px; letter-spacing: -.7px; }
+.brand svg { color: var(--accent); }
+#status { margin-left: auto; color: var(--muted); font-size: 13px; }
+#status.pending { color: #8d4a06; }
+#locale { width: auto; margin-left: 8px; color: var(--muted); border-color: transparent; }
+main { padding-bottom: 60px; }
+.intro { padding: 34px 0 20px; align-items: baseline; flex-wrap: wrap; }
+h1 { font-size: 26px; letter-spacing: -.7px; }
+h2 { font-size: 16px; }
+code { font: 12px/1.6 ui-monospace, "SFMono-Regular", Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.card { background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 4px #25386504; }
+.preset { justify-content: space-between; padding: 20px 24px; }
+.preset p { color: var(--muted); margin-top: 4px; font-size: 13px; }
+#strength { display: flex; gap: 4px; background: #eef2f8; padding: 4px; border-radius: 10px; }
+button, input, select, textarea { font: inherit; color: inherit; accent-color: var(--accent); }
+button, input[type=checkbox], select, .filter { cursor: pointer; }
+button { border: 0; border-radius: 7px; background: transparent; padding: 8px 14px; font-weight: 500; color: var(--muted); }
+button:hover:enabled { background: #e2e9f5; color: var(--ink); }
+button:disabled { cursor: default; opacity: .65; }
+button.primary, #strength button[aria-pressed=true] { background: var(--accent); color: white; }
+button.primary { padding-inline: 20px; }
+button.primary:enabled:hover { background: #203fa5; color: white; }
+#strength button { min-width: 62px; white-space: nowrap; flex: 1; }
+input:not([type=checkbox]), select, textarea {
+  background: white; width: 100%; min-width: 0; padding: 8px 11px;
+  border: 1px solid #cbd5e3; border-radius: 8px;
+}
+textarea { font: 13px/1.6 ui-monospace, Consolas, monospace; resize: vertical; min-height: 72px; }
+:focus-visible { outline: 3px solid #92abff; outline-offset: 2px; }
+.tools { margin: 25px 0 18px; justify-content: space-between; }
+.search { position: relative; width: min(430px, 60%); }
+.search svg { position: absolute; left: 12px; color: var(--muted); }
+#search { padding-left: 38px; }
+.filter { gap: 6px; color: var(--muted); font-size: 13px; }
+.filter input { margin: 0; width: 16px; height: 16px; }
+.workspace { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; align-items: start; }
+nav { position: sticky; top: 92px; max-height: calc(100vh - 112px); overflow: auto; }
+nav button { width: 100%; justify-content: space-between; margin-bottom: 3px; text-align: left; padding: 10px 14px; }
+nav button[aria-current=true] { background: var(--tint); color: var(--accent); font-weight: 600; }
+small { font-size: 12px; font-variant-numeric: tabular-nums; }
+#fields section { padding-inline: 24px; margin-bottom: 18px; }
+.section { padding-block: 18px; }
+.section small { background: #eef2f8; color: var(--muted); border-radius: 5px; padding: 1px 7px; }
+.row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(150px, 1fr); align-items: center; gap: 20px; padding-block: 16px; border-top: 1px solid #e7ecf3; }
+.row label { cursor: pointer; font-weight: 500; overflow-wrap: anywhere; }
+.name { flex-wrap: wrap; gap: 5px; }
+.name button { color: var(--accent); font-size: 12px; padding: 2px 7px; background: var(--tint); }
+.control { display: grid; gap: 5px; }
+.control input[type=checkbox] {
+  appearance: none; width: 36px; height: 21px; margin: 0; justify-self: end;
+  border-radius: 14px; background: #9daec5; padding: 3px;
+}
+.control input[type=checkbox]::before { content: ""; display: block; background: white; border-radius: 50%; width: 15px; height: 15px; }
+.control input:checked { background: var(--accent); }
+.control input:checked::before { transform: translateX(15px); }
+.control small { color: var(--error); overflow-wrap: anywhere; }
+.control small:empty { display: none; }
+.control [aria-invalid=true] { outline: 2px solid var(--error); }
+#empty { padding: 40px; color: var(--muted); text-align: center; }
+#notice { margin-top: 18px; padding: 12px 16px; color: var(--error); border-radius: 9px; background: #ffeaef; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 880px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  nav { position: static; display: flex; overflow: auto; }
+  nav button { width: auto; white-space: nowrap; }
+  .preset { align-items: stretch; flex-direction: column; }
+  #strength button { min-width: 0; padding-inline: 4px; }
+}
+@media (max-width: 580px) {
+  .wrap { width: 94%; }
+  .bar { min-height: 60px; gap: 4px; flex-wrap: wrap; padding-block: 8px; }
+  .brand { font-size: 17px; }
+  .brand svg { width: 26px; height: 26px; }
+  #locale { margin-left: 0; padding: 6px 4px; font-size: 13px; }
+  #status { order: 1; width: 100%; text-align: right; font-size: 12px; }
+  #save { margin-left: auto; padding: 7px 10px; font-size: 13px; }
+  .intro { gap: 4px; display: block; padding-block: 20px 14px; }
+  h1 { font-size: 22px; }
+  .preset { padding: 16px 12px; }
+  #strength { gap: 2px; font-size: 12px; }
+  .tools { margin: 14px 0 10px; }
+  .filter { max-width: 40%; }
+  #fields section { padding-inline: 16px; }
+  .row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .row.boolean { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@media (forced-colors: active) {
+  .control input[type=checkbox] { appearance: auto; }
+  .control input[type=checkbox]::before { display: none; }
+  [aria-pressed=true], [aria-current=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

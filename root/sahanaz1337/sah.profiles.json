@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "note": "strength is a convenience preset. Any explicit option in the config file overrides the preset.",
+  "note": "Apply the strength preset, then fields differing from template defaults, then explicit dotted overrides.",
   "presets": {
     "off": {
       "shell.enabled": false,

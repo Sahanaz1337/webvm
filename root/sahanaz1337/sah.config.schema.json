@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Sahanaz WebVM Configuration",
   "version": "1.0.0",
-  "description": "All options are open. strength is a convenience preset; any explicit option overrides it.",
+  "description": "Apply the strength preset, then fields differing from template defaults, then explicit dotted overrides.",
   "options": [
     {
       "path": "version",
@@ -168,7 +168,9 @@
     {
       "path": "vm.coverage",
       "type": "number",
-      "default": 1.0
+      "default": 1.0,
+      "min": 0,
+      "max": 1
     },
     {
       "path": "vm.scoreThreshold",
@@ -307,7 +309,9 @@
     {
       "path": "ast.controlFlowFlattening.threshold",
       "type": "number",
-      "default": 0.75
+      "default": 0.75,
+      "min": 0,
+      "max": 1
     },
     {
       "path": "ast.deadCode.enabled",
@@ -317,7 +321,9 @@
     {
       "path": "ast.deadCode.rate",
       "type": "number",
-      "default": 0.2
+      "default": 0.2,
+      "min": 0,
+      "max": 1
     },
     {
       "path": "ast.identifierRenaming.enabled",
@@ -856,7 +862,7 @@
     {
       "path": "defense.response",
       "type": "enum",
-      "default": "report",
+      "default": "decoy",
       "enum": [
         "report",
         "decoy",

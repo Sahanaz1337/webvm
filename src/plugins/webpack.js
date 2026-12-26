@@ -1,37 +1,32 @@
 'use strict';
 
-const path = require('path');
-const fs = require('fs');
+const path = require('node:path');
 const { pack } = require('../packer');
-const { resolveConfigObject } = require('../config/resolve');
+const { loadPluginConfig } = require('./config');
 
-/**
- * Webpack plugin: pack the final output directory in place on 'done'.
- * Usage: new WebvmPlugin({ config: 'sah.config.json', fullConfig })
- */
 class WebvmPlugin {
   constructor(options = {}) {
     this.options = options;
   }
+
   apply(compiler) {
     compiler.hooks.done.tapAsync('WebvmPlugin', (stats, callback) => {
-      const dir = stats && stats.compilation && stats.compilation.outputOptions
-        ? stats.compilation.outputOptions.path
-        : path.resolve(process.cwd(), 'dist');
+      let summary;
       try {
-        let user = {};
-        if (this.options.config) {
-          const p = path.resolve(compiler.context || process.cwd(), this.options.config);
-          if (fs.existsSync(p)) user = JSON.parse(fs.readFileSync(p, 'utf8'));
+        const compilation = stats?.compilation;
+        if (!stats?.hasErrors?.() && !compilation?.errors?.length) {
+          const root = compiler.context || process.cwd();
+          const output = this.options.outDir || compilation?.outputOptions?.path ||
+            compiler.outputPath || compiler.options?.output?.path || 'dist';
+          const dir = path.resolve(root, output);
+          const config = loadPluginConfig(root, this.options);
+          summary = pack({ input: dir, output: dir, config });
+          if (this.options.logger !== false) console.log('[webvm] webpack packed: ' + summary.virtualized + ' functions');
         }
-        const full = this.options.fullConfig || require('../../root/sahanaz1337/sah.config.full.json');
-        const cfg = resolveConfigObject(Object.assign({}, user)); void full;
-        const summary = pack({ input: dir, output: dir, config: cfg });
-        if (this.options.logger !== false) console.log('[webvm] webpack packed: ' + summary.virtualized + ' functions');
-        callback(null, summary);
-      } catch (e) {
-        callback(e);
+      } catch (error) {
+        return callback(error);
       }
+      callback(null, summary);
     });
   }
 }

@@ -1,111 +1,32 @@
-# Architecture
+# WebVM 构建流程
 
-## 1. 目标与边界
+[首页](../README.md) · [配置与插件](configuration.md) · [JS 指令表](isa.md)
 
-WebVM 是一个**通用前端加壳器**：输入任意构建产物（`dist/`），输出经过保护的前端资源。
+## 各阶段的输入与输出
 
-保护对象与强度：
+| 阶段 | 实现 | 行为 |
+| --- | --- | --- |
+| 读取项目 | [project.js](../src/config/project.js) | 支持带 BOM 的 UTF-8 JSON。配置文件与包内模板分离 |
+| 校验与解析 | [validate.js](../src/config/validate.js)、[resolve.js](../src/config/resolve.js) | 根据 184 项选项定义检查输入，再合并档位、项目字段和显式覆盖 |
+| 目录检查 | [packer](../src/packer/index.js) | 核对物理路径、保留名称、文件类型并建立本轮文件列表 |
+| JavaScript | [compiler](../src/compiler/index.js)、[AST 处理](../src/compiler/obfuscate.js) | 对符合条件的函数进行转换，按配置运行 AST 处理 |
+| 静态资源 | [packer](../src/packer/index.js) | 为 HTML 写入所需的脚本引用，复制其余资源 |
+| 清单与报告 | [CLI](../bin/sah-pack.js) | 可选生成 SHA-256 清单，输出实际生成项和警告 |
 
-| 目标 | 手段 | 强度 |
-|---|---|---|
-| HTML | 压缩、去注释、loader 注入 | 低（结构必须给浏览器） |
-| CSS | 压缩、类名映射（保守模式） | 低–中 |
-| JS / TS | AST 混淆 + 字节码 VM + 加密 + 自检 | 高（核心） |
-| Vue / React | 构建后产物即 JS，直接进 JS 管线 | 高 |
-| WASM | 仅外层壳 / 完整性 | 低 |
+## 文件处理约定
 
-**边界**：浏览器没有 PE loader。所谓"壳" = loader stub + 加密分块 + 运行时解密 + VM 保护 JS。
-**天花板**：装 stealth 的真 Chrome + 人工操作仍可通过；客户端一切可见，VM 只抬高成本。最终裁决在服务端。
+输入为构建完成的静态站点。Vue、React 和 TypeScript 项目先使用各自的构建工具。打包器按文件扩展名处理 `.js` 和 `.html`，包括 CSS、WASM、`.mjs` 和源映射在内的其他资源按文件复制。源映射是否公开由上游构建配置决定。
 
----
+JavaScript 的 VM 和 AST 转换都关闭时，原始字节保持不变。启用转换时，编译器按函数选择可处理的部分。跳过 VM 的函数仍可能经过 AST 处理。`transformed` 统计发生 VM 转换的文件数，`virtualized` 统计相关函数数。AST 处理失败会沿用上一步输出并在 `warnings` 中列出文件名。
 
-## 2. 编译期管线
+需要 VM 时输出 `sah-runtime.js`。HTML 可以使用内联内容或相对路径引用运行时。按检测器配置决定是否另行生成 `sah-guard.js`。客户端运行时与服务端示例属于不同部署单元。静态打包不会启动服务端或创建线上会话。
 
-```
-AST (Babel)
- → 作用域分析（绑定 / 闭包 / this / 类字段）
- → 函数选择器（大小、敏感度、是否纯逻辑、是否 async 打分）
- → 自定义 IR（SSA-lite）
- → 槽位分配（参数 / 局部 / 闭包 upvalue / 临时）
- → 字节码发射（JS ISA）
- → 硬化：随机 opcode 映射 → handler 变体 + 诱饵 → 寄存器 XOR → 分段 BLAKE3 加密
- → 函数体替换为 __vm_enter(fnId, args...)
- → loader stub + 加密 chunk 打包
-```
+`sah-manifest.json` 按相对路径排序，摘要基于最终输出字节，覆盖本次站点文件及生成的脚本，排除清单自身。嵌套目录下的同名资源照常记录。浏览器端的 JavaScript 摘要实现与清单使用的 Node SHA-256 分开维护。
 
-### 与 xollvm / VMP 的对应
+## 配置面板
 
-| 来源 | 借鉴 | 二改 |
-|---|---|---|
-| xollvm VM pass | fetch-decode-execute、随机 opcode、引擎池、变形引擎、handler 变体、nestedVM | 去 LLVM 化，补 JS 语义（属性、闭包、异常、async） |
-| VMP | 选择性虚拟化、`icCallvm` 调用边界、runtime/载荷分离、自检 | 调用点级切进 VM，不做整文件虚拟化 |
-| BLAKE3 | 单向派生 | `key = BLAKE3(payload_hash)`，密钥不落地，篡改 → 解出垃圾（无检查点） |
+[本地 HTTP 服务](../src/panel/server.js)监听 `127.0.0.1`，仅提供指定的页面、脚本和样式。`GET /api/state` 同时返回项目原始字段和解析结果，`POST /api/resolve` 预览改动。`POST /api/config` 校验项目字段，比较读取时的版本标识，再通过同目录临时文件替换配置。冲突时返回 409，请求正文上限为 1 MiB。
 
----
+## 兼容性检查
 
-## 3. 运行期
-
-```
-loader stub → 解密 chunk → 完整性自检（密钥重建）→ 检测器本地采集打分
-```
-
-检测器分层（默认只记分，不硬崩）：
-
-| 级别 | 检测器 | 默认 |
-|---|---|---|
-| low | webdriver、Headless UA、plugins、isTrusted、envConsistency | 开 |
-| mid | cdp、stealthOverride、behaviorEntropy | 开（只记分） |
-| high | devtools、debuggerTiming、stackCheck | 关 |
-
----
-
-## 4. 协议：低请求防爬
-
-原则：零轮询、一次一签、请求顺带、本地算分、按需挑战。
-
-| 场景 | 额外请求 |
-|---|---|
-| 正常用户（有效 token） | 0 |
-| 新会话首访 | 0（首次业务请求带 `X-SA-Attest`，响应 `Set-Cookie` 发 token） |
-| token 过期 | 0（业务响应头续签） |
-| 高风险 | 1（PoW 挑战重试一次） |
-
-```
-POST /api/xxx
-X-SA-Attest: <base64(紧凑信号包, <2KB)>
-→ 200 + Set-Cookie: __sa_t=<Ed25519 token>; HttpOnly; Secure; SameSite=Lax
-
-token 载荷: { v, sid, iat, exp, risk, fph, ua, ip_prefix, jti }
-后续请求: Cookie 自动携带 + X-SA-Fp 短头
-高风险:   428 + X-SA-Challenge: <nonce>.<difficulty> → 本地 BLAKE3 PoW → 重试原请求
-```
-
-服务端：无状态验签（不查库）+ 服务端重算分（不信客户端 score）+ 限流 + 可选边缘指纹。
-响应分档：`allow / challenge / decoy / deny`。
-
----
-
-## 5. 配置
-
-唯一真相源：`root/sahanaz1337/`
-
-- `sah.config.full.json` — 全量选项显式写出（133 项）
-- `sah.config.schema.json` — 类型 / 默认值 / 枚举
-- `sah.profiles.json` — `off / basic / standard / strong / max` 五档映射
-- `i18n/{ZH_CN,TW_ZH,Eng}.json` — 三语标签与枚举对照
-
-`strength` 只是一键预设；任何显式值或 `overrides` 覆盖它。面板（`sah-pack ui`）只做两件事：选强度 + 展开高级项。
-
----
-
-## 6. 里程碑
-
-| 阶段 | 内容 |
-|---|---|
-| v0.1 | 配置系统 + CLI + 本地面板（当前） |
-| M0 | JS ISA 表 + 编译器骨架 + 同步函数 VM |
-| M1 | 闭包 / this / 属性访问 / 异常表 |
-| M2 | async/await 续体栈 |
-| M3 | 硬化层：randISA、BLAKE3 加密、handler 变体/诱饵、nestedVM |
-| M4 | 检测器 + 打分 + 响应策略 |
-| M5 | 兼容性语料 + 误报率报告 |
+[测试目录](../test/)覆盖 JavaScript 语义、输出目录、插件钩子、配置、面板 HTTP 接口和 npm 打包清单。Node 服务端示例与 Rust 示例各有独立测试。生产接入还需用项目自己的浏览器、路由与静态资源路径验证页面。

@@ -1,35 +1,29 @@
 'use strict';
 
-const path = require('path');
+const path = require('node:path');
 const { pack } = require('../packer');
-const { resolveConfigObject } = require('../config/resolve');
+const { loadPluginConfig } = require('./config');
 
-/**
- * Vite plugin: run WebVM packer in place on the final output directory (closeBundle).
- * Usage (vite.config.js):
- *   const { webvm } = require('./src/plugins/vite');
- *   plugins: [webvm({ config: 'sah.config.json' })]
- */
+// Run after Vite writes the build. Rollup may close a bundle after an error.
 function webvm(options = {}) {
-  let resolvedConfig = {};
-  let viteOutDir = null;
+  let root = process.cwd();
+  let build = {};
+  let failed = false;
   return {
     name: 'sahanaz-webvm',
     apply: 'build',
     configResolved(viteConfig) {
-      if (viteConfig && viteConfig.build && viteConfig.build.outDir) viteOutDir = path.resolve(viteConfig.root || process.cwd(), viteConfig.build.outDir);
-      const cfgPath = options.configPath || path.resolve(viteConfig.root || process.cwd(), options.config || 'sah.config.json');
-      const fs = require('fs');
-      if (fs.existsSync(cfgPath)) {
-        try { resolvedConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch (e) { resolvedConfig = {}; }
-      }
+      root = path.resolve(viteConfig.root || process.cwd());
+      build = viteConfig.build || {};
     },
-    closeBundle() {
-      // Re-read Vite resolved build dir at closeBundle time via this.environment or fallback options
-      const dir = options.outDir || viteOutDir || path.resolve(process.cwd(), 'dist');
-      const full = options.fullConfig || require(path.resolve(__dirname, '..', '..', 'root', 'sahanaz1337', 'sah.config.full.json'));
-      const merged = resolveConfigObject(Object.assign({}, resolvedConfig, options.fullOverride || {})); void full;
-      const summary = pack({ input: dir, output: dir, config: merged });
+    buildStart() { failed = false; },
+    buildEnd(error) { if (error) failed = true; },
+    renderError() { failed = true; },
+    closeBundle(error) {
+      if (failed || error || build.write === false) return;
+      const dir = path.resolve(root, options.outDir || build.outDir || 'dist');
+      const config = loadPluginConfig(root, options);
+      const summary = pack({ input: dir, output: dir, config });
       if (options.logger !== false) console.log('[webvm] virtualized ' + summary.virtualized + ' functions -> ' + dir);
       return summary;
     }

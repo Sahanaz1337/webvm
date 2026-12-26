@@ -1,22 +1,12 @@
-# JS ISA v0.1
+# JavaScript 字节码指令表
 
-栈式字节码虚拟机，配局部槽位数组（参数按顺序占前 N 个槽位）。所有函数共享同一解释器运行时 `__sah`；每个函数体替换为 `__sah.exec(id, arguments, this)`。
+[构建流程](architecture.md) · [编译器](../src/compiler/index.js) · [运行时](../src/runtime/sah-runtime.js)
 
-## 编码格式
+本表依据 WebVM 0.8.0 的 `OPS` 定义，列出 0 至 68 共 69 条语义指令。编译器与解释器共享这份定义。函数定义中的局部编号可能与表内编号不同。
 
-- 字节码：一维整数数组（opcode + 内联操作数）。
-- 常量池 `consts`：字符串、数字、对象键名。
-- 加密：**BLAKE3-XOF** 密钥流（4 字节一个字）逐字 XOR，实现见 `src/crypto/blake3.js`（通过官方 35 组测试向量）。
-- **密钥不落地**：`key32 = BLAKE3(consts + params + name)`，密钥流 `BLAKE3-XOF("webvm-bc|name|params", key=key32)`。
-  篡改常量池/函数名/参数表 → 密钥变化 → 解出垃圾指令，**没有 `if(tampered)` 检查点**（已在测试中验证）。
-- **opcode 按函数随机化**：每个函数的 opcode 编号经独立洗牌置换，运行时 `perm[localOp] -> semanticOp` 映射；`perm` 尾部含诱饵槽位（永不执行）。
-- 异常表：`handlers: [{ start, end, handler, stack }]`，异常时回卷栈并跳入 handler。
-- 合格函数类型：`FunctionDeclaration` / `FunctionExpression` / `ArrowFunctionExpression` / `ObjectMethod` / `ClassMethod`。
-- 新增指令（序号 59–63）：`CLOSURE`（59，操作数 fnId/count 后接 (kind,index) 对，kind 0=父局部槽 cell，1=父 upvalue cell）、`UPVAL_LOAD`（60）、`UPVAL_STORE`（61）、`FOR_START`（62，kind 0=for-of，1=for-in）、`FOR_STEP`（63，iterSlot/valueSlot）。
-- 序号 64–68：`JMP_IF_NOT_UNDEF`（64，栈顶非 undefined 则跳，支持 `a = 默认` 仅在 undefined 生效）、`REST_ARGS`（65，从 arguments 取第 k 个起切出数组）、`SLICE_FROM`（66，从数组第 k 项切片，用于解构 rest）、`YIELD`（67，向调用者产出值并接收下次 next(v) 输入）、`YIELD_STAR`（68，委托迭代器）。
-- **生成器协议**：`fn.isGenerator` 时 `exec` 返回由内部 generator 驱动器包装的迭代器，完整支持 `.next(v)` / `.throw(e)` / `.return()` / 可迭代协议；包装器外层用 `return yield* __sah.exec(...)` 原生代理所有迭代器方法。
-- 闭包通过**共享 cell 对象** `{v}` 实现跨层读写（父函数捕获槽位自动装箱为 cell，`cellSlots` 在帧初始化时包装）；wrapper 把最外层自由变量以 `{v: name}` 单元数组传入（第 4 个参数）。因此共享闭包、计数器、自引用递归、多层嵌套捕获均可进 VM。
-- **nestedVM（真正的 VM-in-VM）**：对满足内层子集（纯数值/控制流、无 upvalue、同步）的函数，编译出独立的 mini 字节码（三字段定长指令 `op, a, b`），运行时由外层字节码 VM 执行 **mini 解释器自身的字节码**（`sahMiniVM` 也被编译成字节码并注册），再由内层 mini 解释器执行目标 mini 字节码——两层解释器都是运行时解释执行，不是简单封装调用。
+## 执行模型
+
+运行时按函数建立执行帧，用栈保存中间值，使用参数、局部槽位和闭包引用保存变量。常量池存放字面量和属性名。异常表用于恢复栈深度并转入处理代码。生成器通过迭代器暂停和恢复，异步函数由 Promise 驱动继续执行。
 
 ## 操作码表
 
@@ -81,16 +71,17 @@
 | 56 | `LOAD_THIS` | - | 压入 thisArg |
 | 57 | `PUSH_ARGUMENTS` | - | 压入实参数组副本 |
 | 58 | `GET_GLOBAL` | constIdx | 读取全局对象属性 |
+| 59 | `CLOSURE` | fnId, count, 捕获项 | 根据函数与捕获列表创建闭包 |
+| 60 | `UPVAL_LOAD` | index | 读取外层共享变量 |
+| 61 | `UPVAL_STORE` | index | 弹出并写回外层共享变量 |
+| 62 | `FOR_START` | kind | 为 for-of 或 for-in 构造迭代状态 |
+| 63 | `FOR_STEP` | iterSlot, valueSlot | 读取下一项并更新循环状态 |
+| 64 | `JMP_IF_NOT_UNDEF` | target | 栈顶值已定义时跳转 |
+| 65 | `REST_ARGS` | start | 收集剩余参数 |
+| 66 | `SLICE_FROM` | start | 收集数组解构的剩余项 |
+| 67 | `YIELD` | - | 产出值并等待下一次恢复 |
+| 68 | `YIELD_STAR` | - | 将迭代委托给另一可迭代对象 |
 
-## 调用边界（VMP `icCallvm` 思路）
+## 语义与回退
 
-仅虚拟化**通过资格检查**的函数：参数全为简单标识符、无自由变量（闭包捕获的外层变量会跳过）、不含嵌套函数/类/with/解构/展开/switch 等未建模语法。
-未通过资格检查的函数保持原样执行（自动降级），保证兼容性优先。
-
-资格检查在编译器内抛出 `Unsupported` 实现，选择器捕获后跳过该函数。
-
-## 分层防御扩展（v0.7）
-
-- 编译器在每条函数真实指令序列之后追加**不可达诱饵字节码区**（`meta.decoy = { offset, count, constStart, fakeN }`），填充伪密钥常量 `__sah_decoy_key_*`；`perm` 表额外包含诱饵槽位，使静态反编译难以区分真实逻辑与诱饵。
-- 运行时 `sah-defense.js` 在 `exec` 前执行完整性/钩子/堆栈/DevTools/断点时序检查；任一策略到达 `decoy` / `disrupt` / `deny` 时切换诱饵结果，保证会话内一致但语义错误。
-- 认证头升级为 v2：`{ v: 2, b: bits, t: Date.now(), fph: fingerprint, r: runtimeProof, d?: 1 }`。服务端 `createGuardFromConfig` 按 `defense.virtualDebug.antiLLM.requireRuntimeProof` 与 `protocol.token.bind.fingerprint` 校验运行时证明、时效与指纹绑定。
+闭包和迭代见[闭包测试](../test/closures.js)。生成器、默认值、解构和剩余参数见[生成器测试](../test/generators.js)。编译器按函数判断语法支持情况，遇到未支持的构造时保留原生执行路径。是否继续执行 AST 处理由项目配置决定。
