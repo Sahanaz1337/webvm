@@ -38,7 +38,17 @@ async function orderResults(page, profile) {
   await page.goto(process.env.WEBVM_TEST_ORIGIN + '/orders/' + profile + '/index.html');
   const results = await page.evaluate(async () => {
     const it = quotes(Promise.resolve(7));
+    // Compare by identity in the page, before Playwright serializes anything.
+    const original = globalThis.eval, token = {};
+    let sameObject;
+    try {
+      globalThis.eval = () => token;
+      sameObject = globalThis.readSubtotal(9) === token;
+    } finally {
+      globalThis.eval = original;
+    }
     return {
+      subtotal: [sameObject, globalThis.readSubtotal(9)],
       division: [divide(1, 0), divide(1, -0), divide(-0, 2), divide(0, 0)],
       prices: discounts([10, 20, 30]),
       invoice: [bill.length, bill({ price: 3 }, 4)],
@@ -56,6 +66,7 @@ for (const strength of strengths) {
   test('orders / native JS parity / ' + strength, async ({ page, context }) => {
     const reference = await orderResults(await context.newPage(), 'native');
     expect(reference).toEqual({
+      subtotal: [true, 11],
       division: [Infinity, -Infinity, -0, NaN], prices: [10, 19, 28],
       invoice: [2, 13], rest: [1, 3], tax: 9, strict: true,
       sequence: [{ value: 9, done: false }, { value: 7, done: true }]

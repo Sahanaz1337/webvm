@@ -4,13 +4,17 @@ import path from 'node:path';
 import { preview } from 'vite';
 import { bundles, frameworks, makeSites, strengths } from '../matrix.mjs';
 import { pack } from '../../src/packer/index.js';
+import fixtures from '../../test/language-fixtures.js';
 
 // Serve each default profile with its normal generated HTML and scripts.
 function makeOrderSites(root) {
   const input = path.join(root, 'dist', 'orders', 'native');
   mkdirSync(input, { recursive: true });
   writeFileSync(path.join(input, 'index.html'),
-    '<!doctype html><html><head><meta charset="utf-8"></head><body><script src="./orders.js"></script></body></html>');
+    '<!doctype html><html><head><meta charset="utf-8"></head><body><script src="./orders.js"></script><script src="./subtotal.js"></script></body></html>');
+  // Keep the lexical-scope example in its own file, as in the Node regression.
+  const subtotal = fixtures.find(f => f.name === 'direct-eval');
+  writeFileSync(path.join(input, 'subtotal.js'), 'globalThis.readSubtotal = ' + subtotal.source + ';\n');
   writeFileSync(path.join(input, 'orders.js'), [
     'globalThis.divide = function divide(a,b){return a/b};',
     'globalThis.bill = function bill({price},qty,fee=1){return price*qty+fee};',

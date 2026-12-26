@@ -59,6 +59,8 @@ sah-pack schema --locale ZH_CN > webvm.schema.json
 4. 应用 `overrides` 中的点路径。要固定一个恰好等于模板默认值的字段，请放在这里。`strength`、`locale`、`version` 和 `$schema` 保留在顶层。
 5. 解析器沿用已有的关联开关规则。最终值可在面板或 `plan --json` 的 `resolved` 中核对。
 
+五个默认档位均将 `defense.virtualDebug.breakpointNeutralization.response` 设为 `report`。调度暂停、垃圾回收和等待异步操作都会增加耗时，单独的耗时记录不会更改业务返回值。现有项目中的显式覆盖仍按上述顺序生效。升级后请重新构建，旧产物仍使用构建时的配置。见[并行复核记录](verification.md#调度暂停与返回值一致性)。
+
 例如 `basic` 预设的 `vm.coverage` 为 0.3。要固定为模板中的 1，可写成下列配置。
 
 ```json
