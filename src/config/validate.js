@@ -69,4 +69,4 @@ function assertConfig(config) {
   }
 }
 
-module.exports = { assertConfig, validateConfig, schema };
+module.exports = { assertConfig, validateConfig, schema, reserved };

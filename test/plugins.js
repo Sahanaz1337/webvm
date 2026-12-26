@@ -76,6 +76,19 @@ for (const [name, hook] of Object.entries(hooks)) {
     assert.deepEqual(fs.readdirSync(output), ['index.html']);
   });
 
+  test(name + ' forwards size limits and strict validation without replacing source files', t => {
+    const { root, dir, write } = project(t);
+    write({ strength: 'off', overrides: { 'shell.enabled': true, 'shell.integrity.enabled': true } });
+    const original = fs.readFileSync(path.join(dir, 'index.html'));
+    assert.throws(hook(root, { maxBytes: original.length }), /maxBytes/);
+    assert.throws(hook(root, { strict: 'true' }), /strict/);
+    assert.deepEqual(fs.readdirSync(dir), ['index.html']);
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'index.html')), original);
+    const result = hook(root, { maxBytes: 2048, strict: true })();
+    assert.equal(result.inPlace, true);
+    assert.ok(result.outputBytes > original.length);
+  });
+
   test(`${name} reports malformed, missing and invalid configuration before packing`, t => {
     const { root, dir, write } = project(t);
     write('{');

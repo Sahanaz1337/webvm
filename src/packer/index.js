@@ -3,95 +3,68 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { compileSource, buildMiniVmDefinition } = require('../compiler');
-const { obfuscateAst } = require('../compiler/obfuscate');
-const { resolveConfigObject, detectorConfigMaps } = require('../config/resolve');
-
-function walk(dir, base = dir, out = []) {
-  for (const name of fs.readdirSync(dir).sort()) {
-    const p = path.join(dir, name);
-    const st = fs.lstatSync(p);
-    if (!st.isFile() && !st.isDirectory()) throw new Error('Unsupported link or special file: ' + p);
-    if (st.isDirectory()) walk(p, base, out);
-    else out.push(path.relative(base, p));
-  }
-  return out;
-}
-
-// Resolve the existing ancestor even when the output directory is new.
-function physicalPath(dir) {
-  if (fs.existsSync(dir)) return fs.realpathSync(dir);
-  const parent = path.dirname(dir);
-  if (parent === dir) throw new Error('Invalid path: ' + dir);
-  return path.join(physicalPath(parent), path.basename(dir));
-}
-
-function inside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
-}
+const { detectorConfigMaps } = require('../config/resolve');
+const { prepareBuild, planBuild } = require('./plan');
+const { publishBuild } = require('./publish');
+const { injectTags } = require('./html');
+const { verifyManifest, hashFile } = require('./verify');
+const { performance } = require('node:perf_hooks');
 
 function posixRel(fromFile, targetRel) {
   const fromDir = path.posix.dirname(fromFile.replace(/\\/g, '/'));
   return path.posix.relative(fromDir, targetRel);
 }
 
-function injectTags(html, tags) {
-  if (!tags || html.includes(tags)) return html;
-  const headMatch = html.match(/<head(?=\s|>)[^>]*>/i);
-  if (headMatch) {
-    const at = headMatch.index + headMatch[0].length;
-    return html.slice(0, at) + '\n' + tags + html.slice(at);
+function checkWarnings(strict, warnings) {
+  if (strict && warnings.length) {
+    const error = new Error('Strict build failed: ' + warnings.join('\n'));
+    error.errors = [...warnings];
+    throw error;
   }
-  const bodyMatch = html.match(/<body(?=\s|>)[^>]*>/i);
-  if (bodyMatch) {
-    const at = bodyMatch.index + bodyMatch[0].length;
-    return html.slice(0, at) + '\n' + tags + html.slice(at);
-  }
-  return tags + '\n' + html;
 }
 
-/**
- * Pack a front-end build output directory. Plugins may run in place.
- * @param {object} opts { input, output, config }
- */
-function pack(opts) {
-  const input = path.resolve(opts.input);
-  const output = path.resolve(opts.output);
-  const config = resolveConfigObject(opts.config);
-  if (!fs.existsSync(input) || !fs.statSync(input).isDirectory()) throw new Error('input directory not found: ' + input);
-  const src = physicalPath(input);
-  const dest = physicalPath(output);
-  if (inside(src, dest) || inside(dest, src)) throw new Error('Input and output directories must not overlap');
-  const inPlace = !path.relative(src, dest);
-  const previous = !inPlace && fs.existsSync(output) ? walk(output) : [];
-  const files = walk(input);
-  const reserved = ['sah-runtime.js', 'sah-guard.js', 'sah-manifest.json'];
-  const collision = files.find(name => reserved.includes(name));
-  if (collision) throw new Error('Reserved file in input: ' + collision + '. Start with a fresh build.');
-  fs.mkdirSync(output, { recursive: true });
+function pack(options) {
+  const start = performance.now();
+  const build = prepareBuild(options);
+  const { plan } = build;
+  checkWarnings(options.strict, plan.warnings);
+  const unchanged = plan.inPlace && !plan.generated.length && plan.entries.every(e => e.action === 'keep');
+  const summary = unchanged ? render(build, build.src, options).summary :
+    publishBuild(build, stage => render(build, stage, options));
+  summary.durationMs = Math.round((performance.now() - start) * 100) / 100;
+  return summary;
+}
 
-  const guardEnabled = !config.detectors || config.detectors.mode !== 'off';
-  const vmEnabled = !!(config.vm && config.vm.enabled);
-  const astEnabled = ['stringArray', 'identifierRenaming', 'controlFlowFlattening', 'deadCode']
-    .some(key => config.ast[key].enabled);
+function render(build, output, options) {
+  const { src: input, plan, config, vmEnabled, guardEnabled, astEnabled } = build;
+  const staged = new Set();
   const definitions = [];
   const htmlJobs = [];
-  const summary = { files: 0, transformed: 0, virtualized: 0, skipped: [], manifest: Object.create(null), generated: [], warnings: [] };
+  const summary = {
+    files: plan.files, transformed: 0, virtualized: 0, skipped: [], manifest: Object.create(null),
+    generated: [], warnings: [...plan.warnings], inPlace: plan.inPlace,
+    inputBytes: plan.inputBytes, outputBytes: 0
+  };
   let nextId = 1;
 
-  for (const rel of files) {
-    const srcPath = path.join(input, rel);
-    const outPath = path.join(output, rel);
+  for (const { path: relPosix, action } of plan.entries) {
+    const srcPath = path.join(input, relPosix);
+    const outPath = path.join(output, relPosix);
+    if (action === 'copy' || action === 'keep') {
+      if (path.posix.extname(relPosix).toLowerCase() === '.js') summary.skipped.push(relPosix);
+      if (action === 'keep') continue;
+    }
+    staged.add(relPosix);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    const relPosix = rel.replace(/\\/g, '/');
-    const ext = path.extname(rel).toLowerCase();
-    summary.files++;
-
-    if ((ext === '.js' && !vmEnabled && !astEnabled) || (ext === '.html' && !vmEnabled && !guardEnabled)) {
-      if (!inPlace) fs.copyFileSync(srcPath, outPath);
-      if (ext === '.js') summary.skipped.push(relPosix);
-    } else if (ext === '.js') {
+    if (action === 'copy') {
+      fs.copyFileSync(srcPath, outPath);
+      continue;
+    }
+    if (action === 'html') {
+      htmlJobs.push({ srcPath, outPath, relPosix, wantInline: config.shell.loaderStub.inline });
+      continue;
+    }
+    try {
       const code = fs.readFileSync(srcPath, 'utf8');
       let outCode = code;
       if (vmEnabled) {
@@ -99,6 +72,7 @@ function pack(opts) {
         const dbg = config.defense && config.defense.virtualDebug ? config.defense.virtualDebug : {};
         const decoyOn = isa.handlerDecoys !== false && (!dbg.decoyBytecode || dbg.decoyBytecode.enabled !== false);
         const decoyCount = decoyOn ? (typeof isa.handlerDecoys === 'number' ? isa.handlerDecoys : 16) : 0;
+        const { compileSource } = require('../compiler');
         const res = compileSource(code, {
           startId: nextId,
           nestedVM: !!(config.vm.nested && config.vm.nested.enabled),
@@ -124,6 +98,7 @@ function pack(opts) {
 
       if (astEnabled) {
         try {
+          const { obfuscateAst } = require('../compiler/obfuscate');
           outCode = obfuscateAst(outCode, {
             stringArray: !!(config.ast.stringArray && config.ast.stringArray.enabled),
             stringEncoding: config.ast.stringArray ? config.ast.stringArray.encoding : undefined,
@@ -140,12 +115,8 @@ function pack(opts) {
         }
       }
       fs.writeFileSync(outPath, outCode + '\n', 'utf8');
-    } else if (ext === '.html') {
-      const wantInline = !!(config.shell && config.shell.loaderStub && config.shell.loaderStub.inline);
-      fs.writeFileSync(outPath, fs.readFileSync(srcPath, 'utf8'), 'utf8');
-      htmlJobs.push({ outPath, relPosix, wantInline });
-    } else {
-      if (!inPlace) fs.copyFileSync(srcPath, outPath);
+    } catch (cause) {
+      throw new Error('Could not process ' + relPosix + ': ' + cause.message, { cause });
     }
   }
 
@@ -166,6 +137,7 @@ function pack(opts) {
     const needsMini = definitions.some((d) => d.nested);
     let miniLine = '';
     if (needsMini) {
+      const { buildMiniVmDefinition } = require('../compiler');
       const miniMeta = buildMiniVmDefinition(nextId, {
         opcodeRandomization: config.vm.isa ? config.vm.isa.opcodeRandomization : true
       });
@@ -193,7 +165,7 @@ function pack(opts) {
 
   // HTML finalization
   for (const job of htmlJobs) {
-    let html = fs.readFileSync(job.outPath, 'utf8');
+    let html = fs.readFileSync(job.srcPath, 'utf8');
     let tags = '';
     if (needRuntime) {
       if (job.wantInline) {
@@ -208,20 +180,27 @@ function pack(opts) {
     fs.writeFileSync(job.outPath, html, 'utf8');
   }
 
-  // Report and hash this build only. Never remove unrelated files from an existing output.
-  const written = new Set([...files.map(rel => rel.split(path.sep).join('/')), ...summary.generated]);
-  if (config.shell.enabled && config.shell.integrity.enabled) {
-    for (const rel of [...written].sort()) {
-      summary.manifest[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(output, rel))).digest('hex');
-    }
-    summary.generated.push('sah-manifest.json');
-    written.add('sah-manifest.json');
-    fs.writeFileSync(path.join(output, 'sah-manifest.json'), JSON.stringify(summary.manifest, null, 2), 'utf8');
+  checkWarnings(options.strict, summary.warnings);
+  const integrity = config.shell.enabled && config.shell.integrity.enabled;
+  for (const name of summary.generated) staged.add(name);
+  const files = [...plan.entries.map(entry => entry.path), ...summary.generated];
+  for (const name of files.sort()) {
+    const file = path.join(staged.has(name) ? output : input, name);
+    summary.outputBytes += fs.statSync(file).size;
+    if (integrity) summary.manifest[name] = hashFile(file);
   }
-  for (const rel of previous) {
-    if (!written.has(rel.split(path.sep).join('/'))) summary.warnings.push('Pre-existing output left untouched: ' + rel);
+  if (integrity) {
+    const name = 'sah-manifest.json';
+    const text = JSON.stringify(summary.manifest, null, 2);
+    summary.outputBytes += Buffer.byteLength(text);
+    fs.writeFileSync(path.join(output, name), text, 'utf8');
+    summary.generated.push(name);
+    staged.add(name);
   }
-  return summary;
+  if (options.maxBytes !== undefined && summary.outputBytes > options.maxBytes) {
+    throw new Error('Build exceeds maxBytes: ' + summary.outputBytes + ' > ' + options.maxBytes);
+  }
+  return { summary, staged };
 }
 
-module.exports = { pack, injectTags };
+module.exports = { pack, planBuild, verifyManifest, injectTags };

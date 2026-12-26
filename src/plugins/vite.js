@@ -23,7 +23,9 @@ function webvm(options = {}) {
       if (failed || error || build.write === false) return;
       const dir = path.resolve(root, options.outDir || build.outDir || 'dist');
       const config = loadPluginConfig(root, options);
-      const summary = pack({ input: dir, output: dir, config });
+      const summary = pack({
+        input: dir, output: dir, config, strict: options.strict, maxBytes: options.maxBytes
+      });
       if (options.logger !== false) console.log('[webvm] virtualized ' + summary.virtualized + ' functions -> ' + dir);
       return summary;
     }

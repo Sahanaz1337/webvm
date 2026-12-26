@@ -1,0 +1,221 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { panel } = require('./panel-fixture');
+
+// Run the shipped script against the real HTTP endpoints. Model just the DOM
+// operations used by the panel, with a manual clock for debounced previews.
+async function open(t, cfg = {}) {
+  const { file, origin, get } = await panel(t);
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify(cfg));
+  const nodes = new Map(), translated = [], tasks = new Set(), controls = new Map();
+  const byId = id => nodes.get(id);
+  const page = { file, byId, confirm: true };
+  class Element {
+    constructor(type) {
+      this.type = type;
+      this.value = '';
+      this.children = [];
+      this.dataset = {};
+      this.attributes = new Map();
+      this.classList = { toggle() {} };
+    }
+    set id(id) { this._id = id; nodes.set(id, this); }
+    get id() { return this._id; }
+    get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); }
+    setAttribute(k, v) {
+      this.attributes.set(k, String(v));
+      if (k === 'aria-controls') controls.set(v, this);
+    }
+    getAttribute(k) { return this.attributes.get(k); }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    scrollIntoView() {}
+    remove() {}
+    focus() { document.activeElement = this; }
+    click() {
+      if (this.disabled) return;
+      if (this.download) page.filename = this.download;
+      else return this.onclick();
+    }
+  }
+  const html = await (await get('/')).text();
+  for (const [, tag, attrs] of html.matchAll(/<(\w+)([^>]*)>/g)) {
+    const node = new Element(tag);
+    node.hidden = /\bhidden\b/.test(attrs);
+    node.disabled = /\bdisabled\b/.test(attrs);
+    for (const [, name, value] of attrs.matchAll(/\s([\w-]+)="([^"]*)"/g)) {
+      node.setAttribute(name, value);
+      if (name === 'id') node.id = value;
+      if (name === 'data-i') {
+        node.dataset.i = value;
+        translated.push(node);
+      }
+    }
+  }
+  const document = {
+    body: new Element('body'), documentElement: {}, createElement: tag => new Element(tag),
+    getElementById: byId, querySelectorAll: () => translated
+  };
+  const script = await (await get('/panel.js')).text();
+  await vm.runInNewContext(script, {
+    document, Blob,
+    URL: {
+      createObjectURL(blob) { page.blob = blob; return 'blob:test'; },
+      revokeObjectURL() {}
+    },
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    window: { confirm: () => page.confirm, addEventListener(name, fn) { page[name] = fn; } },
+    fetch: (url, options) => fetch(origin + url, options),
+    setTimeout(fn) { tasks.add(fn); return fn; },
+    clearTimeout(fn) { tasks.delete(fn); }
+  }, { filename: 'panel.js' });
+  assert.equal(byId('app').hidden, false, byId('notice').textContent);
+  page.flush = async () => {
+    for (const fn of [...tasks]) {
+      tasks.delete(fn);
+      await fn();
+    }
+  };
+  page.edit = (key, value) => {
+    const field = byId('option-' + key);
+    field.focus();
+    field.value = value;
+    field.oninput();
+  };
+  page.revert = key => controls.get('option-' + key).click();
+  return page;
+}
+
+test('review and export only the edited project JSON, retaining the last save for comparison', async t => {
+  const page = await open(t, { input: '初稿' });
+  const { byId: $, edit, flush } = page;
+  assert.equal($('save').disabled, true);
+  assert.equal($('review').disabled, true);
+  edit('input', '新站点');
+  assert.equal($('save').disabled, true);
+  assert.equal($('export').disabled, true);
+  await flush();
+  $('review').click();
+  assert.equal($('comparison').hidden, false);
+  const diff = () => $('changes').children.map(row =>
+    row.children.map(cell => cell.children.at(-1).textContent));
+  assert.deepEqual(diff(), [['input', '"初稿"', '"新站点"']]);
+  $('export').click();
+  assert.equal(page.filename, 'sah.config.json');
+  assert.equal(page.blob.type, 'application/json');
+  assert.deepEqual(JSON.parse(await page.blob.text()), { input: '新站点' });
+  assert.equal(JSON.parse(fs.readFileSync(page.file)).input, '初稿');
+  await $('save').click();
+  assert.equal($('save').disabled, true);
+  assert.equal($('undo').disabled, true);
+  assert.equal($('after').textContent, '已保存');
+  assert.deepEqual(diff(), [['input', '"初稿"', '"新站点"']]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(page.file)), { input: '新站点' });
+  edit('overrides', '{"target.mode":"vite"}');
+  await flush();
+  assert.deepEqual(diff(), [['overrides.target.mode', '未设置', '"vite"']]);
+  $('undo').click();
+  assert.deepEqual(diff(), [['input', '"初稿"', '"新站点"']]);
+});
+
+test('invalid drafts remain editable and undo restores the previous language and values', async t => {
+  const page = await open(t);
+  const { byId: $, edit, flush } = page;
+  $('locale').value = 'Eng';
+  await $('locale').onchange();
+  assert.equal($('export').textContent, 'Export JSON');
+  edit('input', '   ');
+  edit('overrides', '[');
+  assert.equal($('option-input').getAttribute('aria-invalid'), 'true');
+  assert.equal($('option-overrides').getAttribute('aria-invalid'), 'true');
+  assert.equal($('save').disabled, true);
+  assert.equal($('export').disabled, true);
+  page.confirm = false;
+  $('undo').click();
+  assert.equal($('option-input').value, '   ');
+  page.confirm = true;
+  $('undo').click();
+  assert.equal($('locale').value, 'ZH_CN');
+  assert.equal($('option-input').value, 'dist');
+  assert.equal($('export').disabled, false);
+  edit('overrides', '{"unknown":true}');
+  await flush();
+  assert.match($('notice').textContent, /overrides.unknown/);
+  assert.equal($('option-overrides').getAttribute('aria-invalid'), 'true');
+  assert.equal($('export').disabled, true);
+  assert.equal($('save').disabled, true);
+  edit('overrides', '{}');
+  edit('input', 'not saved');
+  const checking = flush();
+  $('undo').click();
+  await checking;
+  assert.equal($('option-input').value, 'dist');
+  assert.equal($('notice').hidden, true);
+  assert.equal($('review').disabled, true);
+  assert.equal($('option-overrides').getAttribute('aria-invalid'), 'false');
+});
+
+test('single-field reset keeps empty groups, baseline overrides and unrelated edits', async t => {
+  const original = { target: {}, overrides: { input: 'source', output: 'build' } };
+  const page = await open(t, original);
+  const { byId: $, edit, flush, revert } = page;
+  edit('target.framework', 'vue');
+  edit('input', 'new');
+  edit('output', 'new output');
+  await flush();
+  revert('output');
+  await flush();
+  assert.equal($('option-output').value, 'build');
+  revert('target.framework');
+  await flush();
+  $('export').click();
+  assert.deepEqual(JSON.parse(await page.blob.text()), {
+    target: {}, overrides: { input: 'new', output: 'build' }
+  });
+  revert('input');
+  await flush();
+  assert.equal($('save').disabled, true);
+  assert.equal($('review').disabled, true);
+  $('export').click();
+  assert.deepEqual(JSON.parse(await page.blob.text()), original);
+});
+
+test('conflict keeps edits through cancel, another preview and failed reload until confirmed', async t => {
+  const page = await open(t);
+  const { byId: $, edit, flush, file } = page;
+  edit('input', 'draft');
+  await flush();
+  fs.writeFileSync(file, '{"input":');
+  await $('save').click();
+  assert.equal($('conflict').hidden, false);
+  assert.equal($('save').disabled, true);
+  edit('input', 'revised');
+  await flush();
+  assert.equal($('save').disabled, true);
+  $('export').click();
+  assert.deepEqual(JSON.parse(await page.blob.text()), { input: 'revised' });
+  await $('reload').click();
+  assert.match($('notice').textContent, /Invalid JSON/);
+  assert.equal($('option-input').value, 'revised');
+  assert.equal($('conflict').hidden, false);
+  fs.writeFileSync(file, '{"input":"on disk","locale":"TW_ZH"}');
+  page.confirm = false;
+  await $('reload').click();
+  assert.equal($('option-input').value, 'revised');
+  page.confirm = true;
+  await $('reload').click();
+  assert.equal($('conflict').hidden, true);
+  assert.equal($('option-input').value, 'on disk');
+  assert.equal($('export').textContent, '匯出 JSON');
+  assert.equal($('review').disabled, true);
+  edit('output', 'build');
+  await flush();
+  await $('save').click();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { input: 'on disk', locale: 'TW_ZH', output: 'build' });
+});

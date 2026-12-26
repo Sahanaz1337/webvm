@@ -1,0 +1,20 @@
+{
+  "name": "webvm-integration",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test verify-plugins.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=18.20.0"
+  },
+  "devDependencies": {
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vue": "3.5.28",
+    "webpack": "5.114.4"
+  }
+}

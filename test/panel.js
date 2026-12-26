@@ -3,36 +3,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { once } = require('node:events');
-const { createPanel } = require('../src/panel/server');
+const { panel } = require('./panel-fixture');
 const template = require.resolve('../root/sahanaz1337/sah.config.full.json');
-
-async function panel(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webvm panel '));
-  const file = path.join(dir, '项目', 'sah.config.json');
-  const server = createPanel(file);
-  t.after(async () => {
-    const closed = once(server, 'close');
-    server.close();
-    server.closeAllConnections?.();
-    await closed;
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = 'http://127.0.0.1:' + server.address().port;
-  const get = route => fetch(origin + route);
-  const state = async () => (await get('/api/state')).json();
-  const post = (route, body, revision, headers) => fetch(origin + route, {
-    method: 'POST',
-    headers: { origin, 'content-type': 'application/json',
-      ...(revision && { 'x-config-revision': revision }), ...headers },
-    body, duplex: 'half'
-  });
-  return { file, get, state, post };
-}
 
 test('panel serves its local assets and all three dictionaries', async t => {
   const { get } = await panel(t);
@@ -120,4 +93,37 @@ test('invalid, oversized and cross-origin requests leave the project untouched',
     assert.equal(fs.existsSync(file), false);
   }
   assert.deepEqual((await state()).cfg, {});
+});
+
+test('saves preserve UTF-8 BOM and CRLF, including the revision for the next edit', async t => {
+  const { file, state, post } = await panel(t);
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, '\uFEFF{\r\n  "input": "界面"\r\n}\r\n');
+  let current = await state();
+  for (const input of ['应用', '站点']) {
+    const response = await post('/api/config', JSON.stringify({ input }), current.revision);
+    assert.equal(response.status, 200);
+    assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF{\r\n  "input": "' + input + '"\r\n}\r\n');
+    current = await state();
+    assert.equal((await response.json()).revision, current.revision);
+    assert.deepEqual(current.cfg, { input });
+  }
+});
+
+test('only one simultaneous save succeeds and incomplete or deleted files signal conflicts', async t => {
+  const { file, state, post } = await panel(t);
+  const { revision } = await state();
+  const updates = ['first', 'second'].map(input => JSON.stringify({ input }));
+  const results = await Promise.all(updates.map(body => post('/api/config', body, revision)));
+  assert.deepEqual(results.map(res => res.status).sort(), [200, 409]);
+  const winner = results.findIndex(res => res.ok);
+  const saved = await state();
+  assert.deepEqual(saved.cfg, JSON.parse(updates[winner]));
+  fs.writeFileSync(file, '{"input":');
+  assert.equal((await post('/api/config', '{}', saved.revision)).status, 409);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"input":');
+  assert.equal((await state()).ok, false);
+  fs.unlinkSync(file);
+  assert.equal((await post('/api/config', '{}', saved.revision)).status, 409);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
 });

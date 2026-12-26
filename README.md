@@ -1,12 +1,12 @@
-# WebVM · 0.8.0
+# WebVM · 0.9.0
 
-WebVM 处理已经构建好的前端目录。它可以转换 JavaScript 函数、给 HTML 引入运行时，并生成文件摘要清单。CLI、Vite 和 Webpack 共用一套配置，适合先在独立输出目录里核对页面和构建结果。
+WebVM 处理已经构建好的前端目录，支持 JavaScript 函数转换、HTML 脚本引用和文件摘要清单。CLI、Vite 和 Webpack 共用一套配置。0.9.0 加入文件预览、构建失败回滚、产物体积限制和离线核验。
 
 [配置与集成](docs/configuration.md) · [构建流程](docs/architecture.md) · [指令表](docs/isa.md) · [更新记录](docs/changelog.md) · [CC0-1.0](LICENSE)
 
 ## 从仓库运行
 
-使用 Node.js 18.20 或更新版本和 npm。在源码根目录安装依赖并创建项目配置。已有的配置文件会保留。
+使用 Node.js 18.20 或更新版本及 npm。先在仓库根目录创建配置。已有的 `sah.config.json` 会保留。
 
 ```sh
 npm ci
@@ -15,29 +15,19 @@ node bin/sah-pack.js validate
 node bin/sah-pack.js plan
 ```
 
-将网站构建结果放入 `dist/`。先用 `off` 复制一份，确认输入、输出和资源路径。第二条命令按项目配置处理原始输入。
+将前端构建结果放入 `dist/`。下面的命令先列出要处理的文件，再按项目配置构建到 `dist-protected/`，最后核对清单。默认配置启用清单。自定义配置关闭清单时，可使用下一节的示例单独启用。
 
 ```sh
-node bin/sah-pack.js build --strength off
-node bin/sah-pack.js build --json
+node bin/sah-pack.js build --dry-run
+node bin/sah-pack.js build --strict --json
+node bin/sah-pack.js verify --strict
 ```
 
-默认输出目录为 `dist-protected/`。请从该目录启动本地静态服务器，检查入口页、子页面和交互。处理另一个项目时，可传入 `--config ../site/sah.config.json`。相对路径按配置文件所在目录解析。
+使用 `--config ../site/sah.config.json` 处理其他项目，输入和输出路径按配置文件所在目录解析。核验完成后，可从输出目录启动静态服务器，检查页面、路由和交互。
 
-## 0.8.0 更新
+## 保留原文件并生成清单
 
-- **配置面板**支持简体中文、繁体中文和英文，可搜索字段、筛选未保存的改动、逐项还原。磁盘内容发生变化时，面板保留当前编辑并提示冲突。
-- **命令行**提供 `validate --json`、`plan --json`、`build --json`。无效字段和路径会返回非零退出码。项目缺省配置与包内模板分开存放。
-- **构建结果**列出本次生成的文件、转换数量和警告。关闭转换后保留原始字节。重复使用输出目录时，旧文件单独报告，清单只覆盖本次产物。
-- **包与插件**补齐 npm 安装所需的源码、运行时和面板资源。Vite 和 Webpack 从项目根目录读取设置，构建失败时跳过处理。
-
-## 本地编辑
-
-```sh
-npm run ui
-```
-
-浏览器打开终端打印的地址，默认为 `http://127.0.0.1:7331`。切换档位会重新计算显示值。点击保存后才会写入项目的 `sah.config.json`。也可直接维护精简配置。
+将下列配置保存为 `sah.config.json`，即可逐字节复制站点，并在输出根目录额外写入 `sah-manifest.json`。
 
 ```json
 {
@@ -51,29 +41,54 @@ npm run ui
 }
 ```
 
-该示例保留原文件，额外生成 `sah-manifest.json`。清单中的 SHA-256 便于比对构建内容，发布者签名由发行流程管理。
-
-## 在已有项目使用
-
-从本仓库执行 `npm pack` 生成 `webvm-0.8.0.tgz`，然后在目标项目中安装本地包。
+使用同一份配置和独立的输出目录，在流水线里限制本次产物总量。下例设为 10 MiB，包含清单本身。核验也可以在复制到另一台机器后单独运行。
 
 ```sh
-npm install --save-dev /path/to/webvm-0.8.0.tgz
+node bin/sah-pack.js build --strict --max-bytes 10485760 --json
+node bin/sah-pack.js verify --dir dist-protected --strict --json
+```
+
+| 需要确认的内容 | 入口 |
+| --- | --- |
+| 哪些字段最终生效 | `plan --json` 显示档位、覆盖值和路径 |
+| 哪些文件会被处理 | `build --dry-run --json` 列出文件、动作、输入字节数和旧文件警告 |
+| 产物是否符合要求 | `build --strict` 在写入目标前检查构建警告，`--max-bytes` 检查产物体积 |
+| 交付后哪些文件变化 | `verify` 列出缺失、内容变化和额外文件。`--strict` 将额外文件也计为失败 |
+
+WebVM 在同级临时目录准备产物。已有输出目录中的无关文件会被保留。发布过程中发生可捕获的替换错误时，打包器会尝试恢复原文件。磁盘空间、并发写入和恢复步骤见[发布与恢复](docs/architecture.md#发布与恢复)。
+
+## 编辑配置
+
+执行 `npm run ui`，打开终端打印的地址，默认是 `http://127.0.0.1:7331`。面板支持简体中文、繁体中文和英文。通过“查看更改”对照原始值与草稿值，可逐项还原或撤销全部。保存时发生磁盘版本冲突，可先导出 JSON，再选择载入磁盘版本。
+
+使用编辑器时，执行 `node bin/sah-pack.js schema > webvm.schema.json` 生成 Draft-07 JSON Schema。在项目配置顶层加入 `"$schema": "./webvm.schema.json"` 即可使用字段补全和范围提示。详见[字段与覆盖规则](docs/configuration.md)。
+
+## 安装与开发
+
+从仓库执行 `npm pack`，再在目标项目中安装构建出的本地包。
+
+```sh
+npm install --save-dev /path/to/webvm-0.9.0.tgz
 npx sah-pack init
 npx sah-pack plan --json
 ```
 
-也可以从 CommonJS 加载 `require('webvm').pack`、`require('webvm/src/plugins/vite').webvm` 或 `require('webvm/src/plugins/webpack').WebvmPlugin`。插件直接处理构建目录，每次应从前端构建工具新生成的目录开始。详见[示例与迁移说明](docs/configuration.md)。
+包入口提供 `planBuild`、`pack`、`verifyManifest` 和 `injectTags`，附带 [TypeScript 声明](src/packer/index.d.ts)。[Vite 与 Webpack 插件](docs/configuration.md#通过插件接入)直接处理构建工具的磁盘输出。
 
-## 维护
-
-| 入口 | 内容 |
+| 源码入口 | 用途 |
 | --- | --- |
-| [配置目录](root/sahanaz1337/) | 184 项配置定义、五档预设、三套翻译 |
-| [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 项目读写、预览、错误提示 |
-| [打包器](src/packer/) 与 [插件](src/plugins/) | 文件处理、HTML 引用、清单 |
-| [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换、字节码执行和浏览器端组件 |
+| [配置目录](root/sahanaz1337/) | 184 项配置、五档预设、三套翻译 |
+| [CLI](bin/sah-pack.js) 与 [面板](src/panel/) | 配置编辑、文件预览、输出核验 |
+| [打包器](src/packer/) 与 [插件](src/plugins/) | 整理资源、处理 HTML、生成清单和发布文件 |
+| [编译器](src/compiler/) 与 [运行时](src/runtime/) | JavaScript 转换和字节码执行 |
 | [Node 服务端示例](src/server/attest.js) | 配套协议参考实现 |
-| [测试](test/) | 编译、运行、打包、配置面板与插件回归 |
 
-运行 `npm test` 执行完整 Node 测试，`npm run test:tooling` 只运行 CLI、安装包、插件和面板测试。仓库内另有 Rust 示例，可单独在 `examples/rust-axum/` 运行 `cargo test --locked`。
+在源码仓库运行 `npm test` 执行 Node 测试，`npm run test:tooling` 只运行构建工具和面板相关测试。Rust 示例可在 `examples/rust-axum/` 执行 `cargo test --locked`。
+
+[真实构建测试](https://github.com/Sahanaz1337/webvm/tree/main/integration)使用单独的依赖目录，覆盖 TypeScript、Vite 与 Webpack 对 React 和 Vue 站点的处理。基准脚本用新 CLI 进程构建同一份静态样本，逐项检查输出字节与清单。
+
+```sh
+npm --prefix integration ci --ignore-scripts
+npm run test:integration
+npm run bench -- --runs 7
+```

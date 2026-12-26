@@ -14,8 +14,10 @@ test('npm distribution contains the CLI and every required module and panel asse
   assert.equal(pkg.version, version);
   const files = new Set(pkg.files.map(f => f.path));
   for (const file of ['bin/sah-pack.js', 'src/config/resolve.js', 'src/config/project.js', 'src/config/validate.js',
-    'src/packer/index.js', 'src/compiler/index.js', 'src/plugins/vite.js', 'src/plugins/webpack.js',
+    'src/packer/index.js', 'src/packer/index.d.ts', 'src/packer/plan.js', 'src/packer/verify.js',
+    'src/packer/publish.js', 'src/packer/html.js', 'src/config/editor-schema.js', 'src/compiler/index.js', 'src/plugins/vite.js', 'src/plugins/webpack.js',
     'src/runtime/sah-runtime.js', 'src/panel/server.js', 'src/panel/panel.js', 'src/panel/index.html',
     'src/panel/panel.css', 'root/sahanaz1337/sah.config.full.json']) assert.ok(files.has(file), file);
   assert.equal(files.has('sah.config.json'), false);
+  assert.equal([...files].some(f => f.startsWith('integration/')), false);
 });

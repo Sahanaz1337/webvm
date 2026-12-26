@@ -1,6 +1,6 @@
 {
   "name": "webvm",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Sahanaz WebVM — JavaScript bytecode, front-end build tooling and a local configuration panel.",
   "license": "CC0-1.0",
   "bin": {
@@ -12,9 +12,11 @@
   "scripts": {
     "validate": "node bin/sah-pack.js validate",
     "ui": "node bin/sah-pack.js ui",
-    "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js && node test/defense.js && node --test test/tooling.js test/plugins.js test/panel.js test/package.js",
+    "test": "node test/run.js && node test/extended.js && node test/closures.js && node test/generators.js && node test/e2e.js && node test/custom-config.js && node test/defense.js && npm run test:tooling",
     "test:e2e": "node test/e2e.js",
-    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js"
+    "test:tooling": "node --test test/tooling.js test/plugins.js test/panel.js test/package.js test/build.js test/panel-ui.js test/verify.js test/schema.js",
+    "test:integration": "npm --prefix integration run typecheck && npm --prefix integration test",
+    "bench": "node scripts/benchmark.js"
   },
   "files": [
     "bin",
@@ -25,10 +27,12 @@
     "LICENSE"
   ],
   "dependencies": {
+    "@babel/generator": "^7.29.21",
     "@babel/parser": "^7.29.21",
     "@babel/traverse": "^7.29.20",
-    "@babel/generator": "^7.29.21",
-    "@babel/types": "^7.29.20"
+    "@babel/types": "^7.29.20",
+    "parse5": "^7.3.0"
   },
-  "main": "src/packer/index.js"
+  "main": "src/packer/index.js",
+  "types": "src/packer/index.d.ts"
 }

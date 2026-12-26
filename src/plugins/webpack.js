@@ -20,7 +20,9 @@ class WebvmPlugin {
             compiler.outputPath || compiler.options?.output?.path || 'dist';
           const dir = path.resolve(root, output);
           const config = loadPluginConfig(root, this.options);
-          summary = pack({ input: dir, output: dir, config });
+          summary = pack({
+            input: dir, output: dir, config, strict: this.options.strict, maxBytes: this.options.maxBytes
+          });
           if (this.options.logger !== false) console.log('[webvm] webpack packed: ' + summary.virtualized + ' functions');
         }
       } catch (error) {

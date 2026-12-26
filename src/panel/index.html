@@ -30,6 +30,10 @@
         <h1 data-i="title"></h1>
         <code id="file"></code>
       </div>
+      <div id="conflict" role="alert" hidden>
+        <span data-i="conflict"></span>
+        <button id="reload" data-i="reload"></button>
+      </div>
       <section class="card preset">
         <div>
           <h2 id="strength-label"></h2>
@@ -37,6 +41,27 @@
         </div>
         <div id="strength" role="group" aria-labelledby="strength-label"></div>
       </section>
+      <div class="card review">
+        <div class="actions">
+          <button id="review" aria-controls="comparison" aria-expanded="false" disabled>
+            <span id="review-title"></span><small id="count"></small>
+          </button>
+          <button id="undo" data-i="undo" disabled></button>
+          <button id="export" data-i="export" disabled></button>
+        </div>
+        <div id="comparison" hidden>
+          <table aria-labelledby="review-title">
+            <thead>
+              <tr>
+                <th scope="col" data-i="field"></th>
+                <th scope="col" data-i="before"></th>
+                <th scope="col" id="after"></th>
+              </tr>
+            </thead>
+            <tbody id="changes"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="tools">
         <label class="search">
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -47,7 +72,7 @@
         <label class="filter"><input id="modified" type="checkbox"><span data-i="modified"></span></label>
       </div>
       <div class="workspace">
-        <nav id="groups"></nav>
+        <nav id="groups" aria-label="配置分组"></nav>
         <div>
           <p id="empty" class="card" data-i="empty" hidden></p>
           <div id="fields"></div>
